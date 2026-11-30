@@ -967,10 +967,12 @@ function openHabitDetail(id) {
         const step = Number(h.step) || 1;
         if (b.dataset.op === 'inc') setStageLog(id, key, sid, cur + step);
         else if (b.dataset.op === 'dec') setStageLog(id, key, sid, Math.max(0, cur - step));
-        else if (cur >= 1) setStageLog(id, key, sid, 0);
         else {
           const s = stagesForDay(h, state.day).find((x) => x.id === sid);
-          if (s) markStage(h, state.day, s, { undo: false });
+          // отмеченный намаз, время которого вышло: выбор «вовремя / каза / снять» вместо мгновенного снятия
+          if (cur >= 1 && s && prayerKeyOf(s) && stageExpired(state.day, s)) editStageMark(h, state.day, s);
+          else if (cur >= 1) setStageLog(id, key, sid, 0);
+          else if (s) markStage(h, state.day, s, { undo: false });
         }
       }));
       mountQadaCard(api.el);
@@ -1029,8 +1031,59 @@ function repayQada(p) {
   const b = qadaDebt().byPrayer[p];
   if (!b || !b.total) return;
   // сначала самый старый пропуск по трекеру, затем старый долг
-  const it = b.missed.length ? { ...b.missed[0], p } : { p, old: true };
-  guardForbidden(() => doRepay(it));
+  askRepay(b.missed.length ? { ...b.missed[0], p } : { p, old: true });
+}
+
+/**
+ * Пропуск по трекеру: спросить, восполнение это или намаз был прочитан вовремя и просто не отмечен
+ * (тот же выбор, что при отметке на карточке после конца времени). Старый долг — сразу восполнение.
+ */
+function askRepay(it) {
+  if (it.old) return guardForbidden(() => doRepay(it));
+  const date = fmtDateShort(parseKey(it.day));
+  choiceSheet({
+    title: `${QADA_NAMES[it.p]} · ${date}`,
+    message: 'Намаз не был отмечен вовремя. Как отметить?',
+    options: [
+      { label: '🕰️ Каза — восполняю', primary: true, run: () => guardForbidden(() => doRepay(it)) },
+      { label: 'Читал вовремя, просто не отметил', run: () => {
+        haptic(10);
+        setStageLog(it.hid, it.day, it.sid, 1, 'late');
+        toast(`${QADA_NAMES[it.p]} за ${date}: отмечен вовремя`, { action: 'Отменить', onAction: () => setStageLog(it.hid, it.day, it.sid, 0) });
+      } },
+    ],
+  });
+}
+
+/** Поменять вид уже стоящей отметки намаза (вовремя / каза): снять и поставить заново — история событий сохраняется. */
+function restampStage(hid, key, sid, k) {
+  setStageLog(hid, key, sid, 0);
+  setStageLog(hid, key, sid, 1, k);
+}
+
+/** Отмеченный намаз, время которого вышло: как он отмечен — вовремя, каза или снять отметку. */
+function editStageMark(h, date, s) {
+  const key = dkey(date);
+  const status = stageStatus(h, date, s);
+  const name = s.juma ? 'Джума' : s.name;
+  const cur = (k) => (status === k ? ' · сейчас' : '');
+  choiceSheet({
+    title: `${name} · ${fmtDateShort(date)}`,
+    message: 'Как отмечен этот намаз?',
+    options: [
+      { label: `Читал вовремя${status === 'ontime' ? ' · сейчас' : `, просто не отметил${cur('late')}`}`, primary: status === 'qada', run: () => {
+        if (status === 'ontime' || status === 'late') return;
+        restampStage(h.id, key, s.id, 'late');
+        toast(`${name}: отмечен вовремя`);
+      } },
+      { label: `🕰️ Каза — восполнено${cur('qada')}`, run: () => {
+        if (status === 'qada') return;
+        restampStage(h.id, key, s.id, 'qada');
+        toast(`${name}: каза`);
+      } },
+      { label: 'Снять отметку', run: () => setStageLog(h.id, key, s.id, 0) },
+    ],
+  });
 }
 
 function doRepay(it) {
@@ -1042,7 +1095,7 @@ function doRepay(it) {
 
 function repayNext() {
   const q = qadaQueue(qadaDebt());
-  if (q[0]) guardForbidden(() => doRepay(q[0]));
+  if (q[0]) askRepay(q[0]);
 }
 
 const TARTIB_ASK = 'Есть ли у тебя старые пропущенные намазы? Если нет и пропусков меньше шести — порядок восполнения обязателен по ханафитскому мазхабу, уточни у имама.';
@@ -1061,7 +1114,7 @@ function qadaCard() {
     const queue = qadaQueue(d);
     const n = tartibCount(d, st);
     const active = n > 0 && n < (Number(tartib.limit) || 6);
-    const list = queue.slice(0, 8).map((it, i) => `<div class="row static"><span class="queue-n">${i + 1}</span><div class="row-main"><b>${QADA_NAMES[it.p]}${typeLabel(it.p)}</b><span class="muted">${fmtDateShort(parseKey(it.day))}</span></div></div>`).join('');
+    const list = queue.slice(0, 8).map((it, i) => `<button class="row" data-repay-item="${i}"><span class="queue-n">${i + 1}</span><div class="row-main"><b>${QADA_NAMES[it.p]}${typeLabel(it.p)}</b><span class="muted">${fmtDateShort(parseKey(it.day))}</span></div>${icon.chevronR(18)}</button>`).join('');
     const old = QADA_KEYS.filter((k) => d.byPrayer[k].oldLeft).map((k) => `<div class="row static"><div class="row-main"><b>${QADA_NAMES[k]}${typeLabel(k)} · ${d.byPrayer[k].oldLeft}</b><span class="muted">старый долг</span></div><button class="pill qada-pill" data-repay-old="${k}">+ Восполнил</button></div>`).join('');
     body = `${queue.length ? `<div class="card list-group"><div class="row static"><div class="row-main"><b>Порядок восполнения</b><span class="muted">${active ? 'тартиб: сначала самый ранний долг' : `долгов ${n} — порядок не обязателен (порог ${Number(tartib.limit) || 6})`}</span></div></div>${list}${queue.length > 8 ? `<div class="row static"><span class="muted">и ещё ${queue.length - 8}</span></div>` : ''}</div>
       <button class="btn btn-block btn-primary mt" data-repay-next>Восполнить: ${QADA_NAMES[queue[0].p]} · ${fmtDateShort(parseKey(queue[0].day))}</button>` : ''}
@@ -1094,6 +1147,10 @@ function mountQadaCard(el) {
   el.querySelectorAll('[data-repay-old]').forEach((b) => (b.onclick = () => guardForbidden(() => doRepay({ p: b.dataset.repayOld, old: true }))));
   const next = el.querySelector('[data-repay-next]');
   if (next) next.onclick = () => repayNext();
+  el.querySelectorAll('[data-repay-item]').forEach((b) => (b.onclick = () => {
+    const it = qadaQueue(qadaDebt())[+b.dataset.repayItem];
+    if (it) askRepay(it);
+  }));
   el.querySelectorAll('[data-tartib-ask]').forEach((b) => (b.onclick = () => {
     update((d) => {
       d.settings.tartib = { ...(d.settings.tartib || {}), asked: true, ...(b.dataset.tartibAsk === 'on' ? { enabled: true } : {}) };

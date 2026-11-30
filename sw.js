@@ -1,5 +1,5 @@
 // Service worker: офлайн-кэш оболочки приложения.
-const VERSION = 'v36';
+const VERSION = 'v37';
 const CACHE = `my-habits-${VERSION}`;
 const ASSETS = [
   './',

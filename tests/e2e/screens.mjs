@@ -436,6 +436,66 @@ for (const scheme of ['light', 'dark']) {
     await app.ctx.close();
   }
 
+  if (scheme === 'light') {
+    console.log('Каза: «Читал вовремя, просто не отметил»');
+    const app = await openApp(browser, scheme, { tweak: (d) => (d.settings.tartib = { asked: true, enabled: true }) });
+    const q = app.p;
+    const choose = async (text) => {
+      await q.waitForTimeout(350);
+      await q.locator('.sheet .choice', { hasText: text }).last().click();
+      await q.waitForTimeout(400);
+      const force = q.locator('.sheet button', { hasText: 'Всё равно отметить' });
+      if (await force.count()) {
+        await force.last().click();
+        await q.waitForTimeout(300);
+      }
+    };
+    const debt = () => q.evaluate(() => {
+      const t = [...document.querySelectorAll('.sheet .group-title')].map((x) => x.textContent).find((x) => /Каза/.test(x)) || '';
+      return Number((t.match(/долг (\d+)/) || [])[1] || 0);
+    });
+    const openNamaz = async () => {
+      await q.click('.hcard[data-hid="namaz"] .hname');
+      await q.waitForSelector('.sheet [data-st]');
+      await q.waitForTimeout(400);
+    };
+    await go(q, 'today');
+    await openNamaz();
+    const d0 = await debt();
+    const head = await q.locator('.sheet [data-repay-next]').innerText();
+    await q.click('.sheet [data-repay-next]');
+    await q.waitForTimeout(350);
+    const opts = await q.locator('.sheet .choice').allInnerTexts();
+    ok(opts.join(' / ') === '🕰️ Каза — восполняю / Читал вовремя, просто не отметил', `«${head}» спрашивает: ${opts.join(' / ')}`);
+    await choose('Читал вовремя');
+    const d1 = await debt();
+    ok(d0 > 0 && d1 === d0 - 1, `«Читал вовремя»: долг ${d0} → ${d1}`);
+    ok((await q.locator('.sheet [data-repay-item]').count()) > 0, 'строки очереди нажимаются');
+
+    // отмеченный каза намаз за вчера → «Читал вовремя»
+    await go(q, 'today');
+    await q.click('[data-action=select-day][data-day="2026-11-15"]');
+    await q.waitForTimeout(300);
+    await openNamaz();
+    const row = q.locator('.sheet .stage-row', { has: q.locator('[data-st="p-fajr"]') });
+    if (await row.locator('.act.is-done').count()) {
+      await row.locator('[data-st]').click();
+      await choose('Снять отметку');
+    }
+    await row.locator('[data-st]').click();
+    await choose('Каза — восполняю');
+    ok(/каза/.test(await row.locator('.muted').innerText()), `Фаджр 15-го — каза (${await row.locator('.muted').innerText()})`);
+    await row.locator('[data-st]').click();
+    await q.waitForTimeout(350);
+    const edit = await q.locator('.sheet .choice').allInnerTexts();
+    ok(edit.length === 3 && edit.some((x) => /каза.*сейчас/i.test(x)), `отмеченный намаз: выбор ${edit.join(' / ')}`);
+    await choose('Читал вовремя');
+    const sub = await row.locator('.muted').innerText();
+    ok(/вовремя, отмечено/.test(sub) && (await row.locator('.act.is-done').count()) === 1, `каза → «вовремя»: ${sub}`);
+    ok(!app.errors.length, `без ошибок JS${app.errors.length ? `: ${app.errors.join(' | ')}` : ''}`);
+    await app.ctx.close();
+  }
+
   {
     const app = await openApp(browser, scheme, { tweak: (d) => (d.habits = []) });
     await go(app.p, 'today');
