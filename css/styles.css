@@ -990,6 +990,35 @@ a { color: inherit; text-decoration: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  /* шторка и тост — короткий кросс-фейд без движения (pop, fadeIn, dhikr-in-* остаются отключёнными).
+     transform у .sheet без !important, чтобы жест свайпа (inline style) по-прежнему двигал шторку */
+  .sheet-backdrop { transition: background 0.18s linear !important; }
+  .sheet { transform: none; opacity: 0; transition: opacity 0.18s linear !important; }
+  .sheet-backdrop.is-open .sheet { opacity: 1; }
+  .sheet.is-closing { transform: none !important; opacity: 0; }
+  .toast { transform: none; transition: opacity 0.18s linear !important; }
+}
+
+/* ---------- Доступность: «Понижение прозрачности» и «Увеличение контраста» ----------
+   Цвета берутся из тем (--bg-elev переключается и по data-theme, и по системной тёмной),
+   поэтому отдельных правил для тёмной темы не нужно. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .tabbar {
+    background: var(--bg-elev);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .toast {
+    background: rgb(30, 30, 32); /* тот же цвет, что и в базовом правиле, без альфы */
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-contrast: more) {
+  .tabbar { border-top: 1px solid var(--label-3); }
+  .card, .hcard, .acard, .tile { box-shadow: 0 0 0 1px var(--label-3); }
+  .sheet { box-shadow: 0 0 0 1px var(--label-3), 0 -10px 40px rgba(0, 0, 0, 0.18); }
+  .toast { box-shadow: 0 0 0 1px var(--label-3), 0 8px 30px rgba(0, 0, 0, 0.25); }
 }
 
 @media (min-width: 700px) {
