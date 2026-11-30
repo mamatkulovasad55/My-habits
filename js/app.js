@@ -80,6 +80,7 @@ function render() {
   const prevRoute = view.dataset.route;
   view.dataset.route = state.route + (state.sub ? `/${state.sub}` : '');
   view.innerHTML = { today: viewToday, abstain: viewAbstain, stats: viewStats, profile: viewProfile }[state.route]();
+  popId = null; // анимация нужна одному рендеру — следующие перерисовки её не повторяют
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('is-active', a.dataset.route === state.route));
   if (prevRoute === view.dataset.route) window.scrollTo(0, scrollY);
   else window.scrollTo(0, 0);
@@ -216,6 +217,8 @@ function viewToday() {
 
 // ---------- Иконка на экране «Домой» ----------
 
+let popId = null; // привычка, отмеченная последним тапом: только её галочка «прыгает» (сброс после рендера)
+let popTimer = 0;
 let homeStatus = 'unsupported'; // статус из Telegram; до ответа строки и подсказки нет
 
 /** Перепроверить статус (могли удалить иконку вручную) и перерисовать, если он изменился. */
@@ -730,6 +733,11 @@ function hijriLine(day, isToday) {
   return `<div class="hijri-line">${esc(formatHijri(h))}${evening}</div>`;
 }
 
+/** Класс «pop» — только у выполненной привычки, которую только что отметили тапом. */
+function popClass(h, done) {
+  return done && popId != null && String(h.id) === String(popId) ? 'is-pop' : '';
+}
+
 function habitCard(h, day) {
   if (hasStages(h)) return stagedCard(h, day);
   const key = dkey(day);
@@ -755,7 +763,7 @@ function habitCard(h, day) {
   } else if (h.type === 'count' && !done) {
     action = `<button class="act" style="--c:${h.color}" data-action="habit-tap" data-id="${h.id}" aria-label="Добавить">${icon.plus(18)}</button>`;
   } else {
-    action = `<button class="act act-check ${done ? 'is-done' : ''}" style="--c:${h.color}" data-action="habit-tap" data-id="${h.id}" aria-label="${done ? 'Снять отметку' : 'Отметить'}">${icon.check(18)}</button>`;
+    action = `<button class="act act-check ${done ? 'is-done' : ''} ${popClass(h, done)}" style="--c:${h.color}" data-action="habit-tap" data-id="${h.id}" aria-label="${done ? 'Снять отметку' : 'Отметить'}">${icon.check(18)}</button>`;
   }
 
   return `<article class="hcard ${done ? 'is-done' : ''}" data-action="open-habit" data-id="${h.id}" data-hid="${h.id}" style="--c:${h.color}">
@@ -798,7 +806,7 @@ function stagedCard(h, day) {
 
   const action = st
     ? `<button class="act ${h.type === 'check' ? 'act-check' : ''}" style="--c:${h.color}" data-action="habit-tap" data-id="${h.id}" aria-label="Отметить: ${esc(st.name)}">${h.type === 'check' ? icon.check(18) : icon.plus(18)}</button>`
-    : `<button class="act act-check is-done" style="--c:${h.color}" data-action="open-habit" data-id="${h.id}" aria-label="Подробнее">${icon.check(18)}</button>`;
+    : `<button class="act act-check is-done ${popClass(h, done)}" style="--c:${h.color}" data-action="open-habit" data-id="${h.id}" aria-label="Подробнее">${icon.check(18)}</button>`;
 
   return `<article class="hcard ${done ? 'is-done' : ''}" data-action="open-habit" data-id="${h.id}" data-hid="${h.id}" style="--c:${h.color}">
     ${ring(v / g, { size: 46, stroke: 4.5, color: h.color, key: `h-${h.id}-${key}`, inner: `<span class="emoji">${esc(h.emoji)}</span>` })}
@@ -819,6 +827,12 @@ function habitTap(id) {
   const v = valueOf(h, key);
   const g = goalOf(h, key);
   haptic();
+  if (v < g) {
+    // отметка выполнит привычку — её галочка один раз «прыгнет»; снятие отметки без анимации
+    popId = id;
+    clearTimeout(popTimer);
+    popTimer = setTimeout(() => (popId = null), 400); // если рендера не будет
+  }
   if (hasStages(h)) {
     const st = tapStage(h, state.day);
     if (!st) return openHabitDetail(id);
