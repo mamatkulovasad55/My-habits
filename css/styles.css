@@ -995,7 +995,8 @@ a { color: inherit; text-decoration: none; }
   .sheet-backdrop { transition: background 0.18s linear !important; }
   .sheet { transform: none; opacity: 0; transition: opacity 0.18s linear !important; }
   .sheet-backdrop.is-open .sheet { opacity: 1; }
-  .sheet.is-closing { transform: none !important; opacity: 0; }
+  /* после свайпа шторка остаётся там, где её отпустили (--swipe-y ставит жест), и только затухает */
+  .sheet.is-closing { transform: translateY(var(--swipe-y, 0px)) !important; opacity: 0; }
   .toast { transform: none; transition: opacity 0.18s linear !important; }
 }
 
