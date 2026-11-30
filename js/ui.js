@@ -222,7 +222,8 @@ export function openSheet({ render, mount, live = false, className = '', onClose
       animateRings(el);
       scrollHeatmaps(el);
     },
-    close() {
+    // duration (с) — от жеста свайпа: шторка доезжает со скоростью пальца; без него — 0.28 с из CSS
+    close({ duration } = {}) {
       const i = sheets.indexOf(api);
       if (i < 0) return;
       sheets.splice(i, 1);
@@ -237,7 +238,7 @@ export function openSheet({ render, mount, live = false, className = '', onClose
       setTimeout(() => {
         backdrop.remove();
         if (!sheets.length) document.body.classList.remove('has-sheet');
-      }, 280);
+      }, Math.max(280, (duration || 0) * 1000));
     },
   };
   sheets.push(api);
@@ -251,9 +252,21 @@ export function openSheet({ render, mount, live = false, className = '', onClose
   return api;
 }
 
+// Проекция: куда «докатится» жест при отпускании (v в px/s). d ≈ 0.998 — обычное ощущение iOS.
+const project = (v, d = 0.998) => ((v / 1000) * d) / (1 - d);
+// Резиновое сопротивление: шторка идёт за пальцем всё медленнее.
+const rubberband = (overshoot, dimension, c = 0.55) => (overshoot * dimension * c) / (dimension + c * Math.abs(overshoot));
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 function enableSwipeToClose(el, api) {
-  let startY = null;
-  let dy = 0;
+  let startY = null; // clientY пальца в начале жеста
+  let fromY = 0; // смещение шторки в начале жеста (могли схватить во время открытия)
+  let fromHandle = false;
+  let y = 0; // текущее смещение шторки
+  let samples = []; // последние точки {y, t} для скорости
+  let settleTimer;
+
   el.addEventListener('touchstart', (e) => {
     const body = el.querySelector('.sheet-body');
     const onHandle = e.target.closest('.sheet-grabber, .sheet-header');
@@ -262,22 +275,63 @@ function enableSwipeToClose(el, api) {
       // разрешаем жест только если тянут за верхнюю часть
       if (e.touches[0].clientY - el.getBoundingClientRect().top > 80) return;
     }
-    startY = e.touches[0].clientY;
-    dy = 0;
+    if (el.classList.contains('is-closing')) return;
+    // текущее положение — до отключения transition, иначе шторка прыгнет в конечную точку
+    const t = getComputedStyle(el).transform;
+    fromY = t && t !== 'none' ? new DOMMatrix(t).m42 : 0;
+    clearTimeout(settleTimer);
     el.style.transition = 'none';
+    el.style.transform = `translateY(${fromY}px)`;
+    fromHandle = Boolean(onHandle);
+    startY = e.touches[0].clientY;
+    y = fromY;
+    samples = [{ y: startY, t: e.timeStamp }];
   }, { passive: true });
+
   el.addEventListener('touchmove', (e) => {
     if (startY === null) return;
-    dy = Math.max(0, e.touches[0].clientY - startY);
-    el.style.transform = `translateY(${dy}px)`;
+    const cy = e.touches[0].clientY;
+    const raw = fromY + cy - startY;
+    // вверх — резиновое сопротивление; если жест начат не за грабер/шапку, вверх скроллится содержимое
+    y = raw >= 0 ? raw : fromHandle ? rubberband(raw, el.offsetHeight) : 0;
+    el.style.transform = `translateY(${y}px)`;
+    samples.push({ y: cy, t: e.timeStamp });
+    if (samples.length > 5) samples.shift();
   }, { passive: true });
-  el.addEventListener('touchend', () => {
+
+  // скорость пальца (px/s, вниз > 0) по точкам за последние ~100 мс
+  const velocity = (now) => {
+    const last = samples[samples.length - 1];
+    if (!last || now - last.t > 100) return 0; // палец остановился перед отпусканием
+    const first = samples.find((p) => last.t - p.t <= 100) || last;
+    const dt = last.t - first.t;
+    return dt > 0 ? ((last.y - first.y) / dt) * 1000 : 0;
+  };
+
+  const release = (e, cancelled) => {
     if (startY === null) return;
-    el.style.transition = '';
-    el.style.transform = '';
-    if (dy > 110) api.close();
     startY = null;
-  });
+    const h = el.offsetHeight;
+    const v = cancelled ? 0 : velocity(e.timeStamp);
+    const close = !cancelled && (y + project(v) > 0.35 * h || v > 800);
+    // остаток пути / скорость, 0.15–0.35 с; при медленном отпускании — 0.28 с
+    const duration = (dist, speed) => (speed > 300 ? clamp(dist / speed, 0.15, 0.35) : 0.28);
+    if (close) {
+      const dur = duration(h - y, v);
+      // reduced-motion: шторка остаётся там, где её отпустили, и затухает (см. .sheet.is-closing в CSS)
+      el.style.setProperty('--swipe-y', `${y}px`);
+      el.style.transition = reducedMotion() ? '' : `transform ${dur}s var(--ease), opacity 0.25s`;
+      el.style.transform = '';
+      api.close({ duration: dur });
+    } else {
+      const dur = duration(Math.abs(y), -v);
+      el.style.transition = `transform ${dur}s var(--ease)`;
+      el.style.transform = '';
+      settleTimer = setTimeout(() => (el.style.transition = ''), dur * 1000);
+    }
+  };
+  el.addEventListener('touchend', (e) => release(e, false));
+  el.addEventListener('touchcancel', (e) => release(e, true));
 }
 
 export const refreshLiveSheets = () => sheets.forEach((s) => s.live && s.refresh());
