@@ -368,8 +368,9 @@ a { color: inherit; text-decoration: none; }
   color: #fff;
   background: var(--c);
   box-shadow: none;
-  animation: pop 0.35s var(--ease);
 }
+/* «pop» — только у галочки, отмеченной этим тапом (класс ставит habitCard по popId) */
+.act-check.is-pop { animation: pop 0.35s var(--ease); }
 .act.is-running { color: #fff; background: var(--c); }
 
 @keyframes pop { 0% { transform: scale(0.7); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
@@ -989,6 +990,35 @@ a { color: inherit; text-decoration: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  /* шторка и тост — короткий кросс-фейд без движения (pop, fadeIn, dhikr-in-* остаются отключёнными).
+     transform у .sheet без !important, чтобы жест свайпа (inline style) по-прежнему двигал шторку */
+  .sheet-backdrop { transition: background 0.18s linear !important; }
+  .sheet { transform: none; opacity: 0; transition: opacity 0.18s linear !important; }
+  .sheet-backdrop.is-open .sheet { opacity: 1; }
+  .sheet.is-closing { transform: none !important; opacity: 0; }
+  .toast { transform: none; transition: opacity 0.18s linear !important; }
+}
+
+/* ---------- Доступность: «Понижение прозрачности» и «Увеличение контраста» ----------
+   Цвета берутся из тем (--bg-elev переключается и по data-theme, и по системной тёмной),
+   поэтому отдельных правил для тёмной темы не нужно. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .tabbar {
+    background: var(--bg-elev);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .toast {
+    background: rgb(30, 30, 32); /* тот же цвет, что и в базовом правиле, без альфы */
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-contrast: more) {
+  .tabbar { border-top: 1px solid var(--label-3); }
+  .card, .hcard, .acard, .tile { box-shadow: 0 0 0 1px var(--label-3); }
+  .sheet { box-shadow: 0 0 0 1px var(--label-3), 0 -10px 40px rgba(0, 0, 0, 0.18); }
+  .toast { box-shadow: 0 0 0 1px var(--label-3), 0 8px 30px rgba(0, 0, 0, 0.25); }
 }
 
 @media (min-width: 700px) {
@@ -1489,7 +1519,8 @@ body:has(.storage-warn) .view { padding-bottom: calc(var(--tabbar-h) + var(--saf
 .wait-sheet { padding-bottom: var(--ios-space-xl); }
 .wait-sheet .spinner { display: inline-block; width: var(--ios-space-xxl); height: var(--ios-space-xxl); margin-bottom: var(--ios-space-s); border-radius: var(--ios-radius-full); border: var(--ios-space-xs) solid var(--ios-fill-primary); border-top-color: var(--accent); animation: wait-spin 0.9s linear infinite; }
 @keyframes wait-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .wait-sheet .spinner { animation-duration: 3s; } }
+/* спиннер ожидания — единственная анимация, которая остаётся: медленно, без рывков (!important — чтобы перебить общее обнуление выше) */
+@media (prefers-reduced-motion: reduce) { .wait-sheet .spinner { animation-duration: 3s !important; } }
 .danger-word { display: flex; flex-direction: column; gap: var(--ios-space-xs); margin-bottom: var(--ios-space-m); text-align: left; font-size: var(--ios-footnote); color: var(--ios-label-secondary); }
 .danger-word b { color: var(--ios-label-primary); letter-spacing: 0.04em; }
 .confirm .danger-word input.field { text-align: center; text-transform: uppercase; letter-spacing: 0.08em; }
