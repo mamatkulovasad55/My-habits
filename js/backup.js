@@ -1,5 +1,6 @@
 // Раздел «Данные»: превью импорта, автобэкап перед опасным действием, строка «Последний бэкап».
 // Чистые функции без DOM (приложение и тесты).
+import { fastDebt } from './fast.js';
 import { normalize, entryValue, lastBackup, getData, resetProgress } from './store.js';
 import { SCHEMA_VERSION } from './migrate.js';
 import { qadaDebt, QADA_KEYS } from './schedule.js';
@@ -100,5 +101,6 @@ export function resetProgressNow(now = new Date()) {
       ...(q.since ? { since: next } : {}),
       ...(q.vitrSince ? { vitrSince: next } : {}),
     },
+    fasts: { old: fastDebt(now).total, since: next },
   }, now.getTime(), dkey(now));
 }

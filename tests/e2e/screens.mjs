@@ -155,7 +155,8 @@ const smallTargets = (p, sel) =>
 await mkdir(OUT, { recursive: true });
 const browser = await chromium.launch();
 
-for (const scheme of ['light', 'dark']) {
+// E2E_SCHEME=light — только одна тема (две темы можно прогнать параллельно)
+for (const scheme of (process.env.E2E_SCHEME || 'light,dark').split(',')) {
   console.log(`\n▶ тема: ${scheme}`);
   const { ctx, p, errors, backups, failBackup, slowBackup } = await openApp(browser, scheme);
 
@@ -719,6 +720,46 @@ for (const scheme of ['light', 'dark']) {
     ok(h2.stopped === 1 && h2.unlock === 1, 'закрыли — датчик остановлен, поворот экрана разблокирован');
     ok(!c.errors.length, `без ошибок JS${c.errors.length ? `:\n      ${c.errors.join('\n      ')}` : ''}`);
     await c.ctx.close();
+  }
+
+  console.log('Пост');
+  {
+    const f = await openApp(browser, scheme, { tweak: (d) => (d.settings.fasts = { ...d.settings.fasts, old: 2 }) });
+    await go(f.p, 'profile');
+    ok((await text(f.p, '#view [data-nav=fast] .nav-val')) === 'Долг 2', 'Профиль → Намаз: «Пост · Долг 2»');
+    await go(f.p, 'profile/fast');
+    ok((await f.p.locator('#view [data-fast]').count()) === 5, 'пять шаблонов постов');
+    await f.p.click('#view [data-fast=fast-monthu]');
+    await f.p.waitForTimeout(300);
+    ok(await f.p.locator('#view [data-fast=fast-monthu]').isChecked(), 'пост включён');
+    await f.p.click('#view [data-fast-repay]');
+    await f.p.waitForTimeout(300);
+    ok(/Осталось 1/.test(await f.p.innerText('#view')), '«Восполнил»: долг 2 → 1');
+    const small = [...(await smallTargets(f.p, '#view label.row, #view .qada-pill')), ...(await smallInputs(f.p))];
+    ok(!small.length, `зоны нажатия и поля${small.length ? `: ${small.join(', ')}` : ''}`);
+    ok((await overflowX(f.p)) <= 0, 'без горизонтальной прокрутки');
+    await f.p.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await f.p.setViewportSize({ width: 390, height: 1250 });
+    await shot(f.p, `fast-${scheme}`);
+    await f.p.setViewportSize({ width: 390, height: 740 });
+    await go(f.p, 'today'); // понедельник
+    const card = '.hcard[data-hid=fast-monthu]';
+    ok(/Сухур до \d\d:\d\d[\s\S]*ифтар \d\d:\d\d/.test(await text(f.p, card)), 'карточка поста: сухур и ифтар');
+    await f.p.click(`${card} .act`);
+    await f.p.waitForTimeout(300);
+    ok((await f.p.locator(`${card}.is-done`).count()) === 1, 'пост отмечается');
+    await f.p.locator(card).scrollIntoViewIfNeeded();
+    await f.p.screenshot({ path: join(OUT, `fast-today-${scheme}.png`) });
+    await f.p.click(`${card} .hname`);
+    await f.p.waitForTimeout(400);
+    await f.p.click('.sheet [data-d=edit]');
+    await f.p.waitForTimeout(400);
+    ok(!(await f.p.locator('.sheet [data-seg=type]').count()), 'в редакторе поста нет типа и этапов');
+    await f.p.locator('.sheet [data-e=save]').last().click();
+    await f.p.waitForTimeout(400);
+    ok((await f.p.evaluate(() => JSON.parse(localStorage.getItem('myhabits:data:v1')).habits.find((h) => h.id === 'fast-monthu'))).fast === 'nafl', 'после правки это по-прежнему пост');
+    ok(!f.errors.length, `без ошибок JS${f.errors.length ? `:\n      ${f.errors.join('\n      ')}` : ''}`);
+    await f.ctx.close();
   }
 
   console.log('Экран блокировки');

@@ -34,6 +34,8 @@ export function defaultSettings() {
     push: { workerUrl: '' },
     juma: { enabled: true, time: '13:00', lead: 45 },
     qada: { since: '', vitrSince: '', perDay: 2, old: { fajr: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0, vitr: 0 } },
+    // посты: запас перед Фаджром (минуты), напоминания, старый долг и день, с которого считаются пропуски (после сброса)
+    fasts: { margin: 10, eve: true, suhoor: true, iftar: true, old: 0, since: '' },
     hijri: { offsets: [] }, // сдвиги месяцев по объявлению УМУ: [{ y, m, offset }]
     // запретное время для восполнения (минуты): после восхода, до Зухра (зенит), до Магриба (закат)
     forbidden: { sunrise: 15, zenith: 10, sunset: 15 },
@@ -74,6 +76,7 @@ function normalizeSettings(raw) {
     push: { ...d.push, ...(s.push || {}) },
     juma: { ...d.juma, ...(s.juma || {}) },
     qada: { ...d.qada, ...(s.qada || {}), old: { ...d.qada.old, ...(s.qada?.old || {}) } },
+    fasts: { ...d.fasts, ...(s.fasts || {}) },
     hijri: { ...d.hijri, ...(s.hijri || {}), offsets: Array.isArray(s.hijri?.offsets) ? s.hijri.offsets : [] },
     forbidden: { ...d.forbidden, ...(s.forbidden || {}) },
     tartib: { ...d.tartib, ...(s.tartib || {}) },
@@ -293,6 +296,7 @@ export function prepareImport(local, imported, now = Date.now()) {
     const file = normalizeSettings(clone(imported.settings));
     const s = normalizeSettings(clone(local.settings));
     s.qada = { ...s.qada, old: file.qada.old, since: file.qada.since, vitrSince: file.qada.vitrSince };
+    s.fasts = { ...s.fasts, old: file.fasts.old, since: file.fasts.since };
     if (!s.profile?.niyyah) s.profile = { ...s.profile, niyyah: file.profile?.niyyah || '' };
     out.settings = stampAll(s, now);
   }
@@ -522,9 +526,10 @@ function tombstone(e) {
 /**
  * «Удалить все данные»: привычки и воздержания — «надгробия», журналы (в т.ч. зикры и восполнение каза) и заметки
  * очищаются и не вернутся с сервера (метка resetAt), ниййа стирается. Настройки остаются.
+ * keepFasts — остаток старого долга постов.
  * keepOld — остаток старого долга каза по намазам: журнал восполнения стирается, поэтому остаток записывается числом.
  */
-export function resetAll(keepOld = null, now = Date.now()) {
+export function resetAll(keepOld = null, now = Date.now(), keepFasts = 0) {
   update((d) => {
     for (const x of [...d.habits, ...d.abstain]) if (!x.deleted) tombstone(x);
     d.logs = {};
@@ -533,6 +538,7 @@ export function resetAll(keepOld = null, now = Date.now()) {
     d.resetAt = now;
     d.settings.profile = { ...(d.settings.profile || {}), niyyah: '' };
     if (keepOld) d.settings.qada = { ...d.settings.qada, old: { ...d.settings.qada?.old, ...keepOld } };
+    d.settings.fasts = { ...d.settings.fasts, old: keepFasts };
     stampAll(d.settings, now); // настройки после сброса — самые новые, старые с сервера их не перебьют
   });
 }
@@ -544,7 +550,7 @@ export function resetAll(keepOld = null, now = Date.now()) {
  * qada — { old, since, vitrSince }: долг каза, который был до сброса, записывается в остаток числом,
  * а пропуски по трекеру считаются с since (журнал отметок стирается).
  */
-export function resetProgress({ qada = null } = {}, now = Date.now(), day = '') {
+export function resetProgress({ qada = null, fasts = null } = {}, now = Date.now(), day = '') {
   update((d) => {
     d.logs = {};
     d.notes = {};
@@ -556,6 +562,7 @@ export function resetProgress({ qada = null } = {}, now = Date.now(), day = '') 
       delete a.rAt;
       a.updatedAt = now;
     }
+    if (fasts) d.settings.fasts = { ...d.settings.fasts, ...fasts };
     if (qada) d.settings.qada = { ...d.settings.qada, ...qada, old: { ...d.settings.qada?.old, ...(qada.old || {}) } };
   });
 }
