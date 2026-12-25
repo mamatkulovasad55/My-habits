@@ -302,3 +302,92 @@ const has = (list, text) => list.filter((b) => b.text.includes(text));
   assert.equal(entry('gym').v, 1);
   console.log('✓ без хранилища чата напоминания и отметки работают');
 }
+
+// ---------- Итог дня ----------
+const labels = (body) => keys(body).map((b) => b.text);
+const evening = (change) => {
+  reset((d) => {
+    d.settings.checkin.enabled = true;
+    d.habits.push(typicalData().habits.find((h) => h.id === 'water'));
+    change?.(d);
+  });
+  return cron(21, 30, 21, 30).then((l) => has(l, 'Итог дня')[0]);
+};
+
+// 15. Список, отметка и снятие, привычка с этапами целиком, детокс
+{
+  const msg = await evening((d) => {
+    d.logs.gym = { '2026-11-11': { ev: [{ id: 'g', ts: tashkent(2026, 11, 11, 8), d: 1 }], t: 1, v: 1 } };
+  });
+  assert.match(msg.text, /Привычки: 1 из 3/);
+  assert.deepEqual(labels(msg), ['⬜ Фаджр', '⬜ Зухр', '⬜ Аср', '⬜ Магриб', '⬜ Иша', '⬜ Витр', '⬜ 💧 Вода · 0 из 8 стак.', '⬜ 🚭 Без сигарет · чистый день']);
+  assert.ok(keys(msg).every((b) => Buffer.byteLength(b.callback_data) <= 64));
+  assert.ok(msg.reply_markup.inline_keyboard.flat().some((b) => b.web_app?.url.includes('screen=checkin')));
+  at(21, 35);
+  const w = await tap(find(msg, 'Вода'));
+  assert.equal(entry('water').v, 8);
+  assert.ok(labels(w.edit).includes('✅ 💧 Вода · 8 из 8 стак.'));
+  assert.match(w.edit.text, /Привычки: 2 из 3/);
+  const off = await tap(find(w.edit, 'Вода'));
+  assert.equal(entry('water').v, 0);
+  assert.ok(labels(off.edit).includes('⬜ 💧 Вода · 0 из 8 стак.'));
+  // повтор старого нажатия после снятия — это новая отметка, а повтор того же снятия ничего не меняет
+  await tap(find(w.edit, 'Вода'));
+  assert.equal(entry('water').v, 0);
+  const c = await tap(find(msg, 'Без сигарет'));
+  assert.deepEqual(saved().abstain[0].cleanDays, ['2026-11-11']);
+  assert.equal(saved().abstain[0].startedAt, typicalData().abstain[0].startedAt);
+  await tap(find(msg, 'Без сигарет'));
+  assert.deepEqual(saved().abstain[0].cleanDays, ['2026-11-11'], 'повтор не снимает чистый день');
+  await tap(find(c.edit, 'Без сигарет'));
+  assert.deepEqual(saved().abstain[0].cleanDays, []);
+  assert.equal(entry('gym').v, 1, 'остальное не тронуто');
+  console.log('✓ итог дня: список, отметка, снятие, детокс');
+}
+
+// 16. Намаз в итоге: каза через вопрос, «Назад», Иша отдельно от Витра
+{
+  const msg = await evening();
+  at(21, 35);
+  const q = await tap(find(msg, 'Аср'));
+  assert.match(q.edit.text, /Время закончилось/);
+  assert.equal(net.ghPuts, 0);
+  const back = await tap(find(q.edit, 'Назад'));
+  assert.deepEqual(labels(back.edit), labels(msg));
+  const k = await tap(find(q.edit, 'Каза'));
+  assert.equal(entry('namaz').ev[0].k, 'qada');
+  assert.ok(labels(k.edit).includes('✅ Аср · каза'));
+  const i = await tap(find(k.edit, 'Иша'));
+  assert.deepEqual(entry('namaz').ev.map((e) => e.s), ['p-asr', 'p-isha']);
+  assert.ok(labels(i.edit).includes('⬜ Витр'));
+  await tap(find(i.edit, '✅ Аср'));
+  assert.equal(entry('namaz').ev.reduce((n, e) => n + (e.s === 'p-asr' ? e.d : 0), 0), 0);
+  assert.equal(entry('namaz').v, 1, 'снят только Аср');
+  console.log('✓ итог дня: каза, «Назад», отдельные намазы');
+}
+
+// 17. Всё закрыто; «Не сегодня» не попадает в итог; после полуночи — тот же день
+{
+  const msg = await evening((d) => {
+    d.habits = d.habits.filter((h) => h.id === 'gym' || h.id === 'water');
+    d.abstain = [];
+  });
+  await tap('m:n:20261111:water:w0', { message: 60 });
+  at(0, 20, 12);
+  const g = await tap(find(msg, 'Зарядка'));
+  assert.equal(entry('gym').v, 1);
+  assert.match(g.edit.text, /Итог дня · 11 ноя/);
+  assert.match(g.edit.text, /1 из 1\.\nВсё отмечено/);
+  assert.deepEqual(labels(g.edit), ['✅ 💪 Зарядка']);
+  console.log('✓ итог дня: закрытый день, отключённая привычка, нажатие после полуночи');
+}
+
+// 18. Защищённый «Детокс» не раскрывается и не отмечается старой кнопкой
+{
+  const msg = await evening((d) => (d.settings.privacy = { enabled: true, relock: 'now' }));
+  assert.ok(!JSON.stringify(msg).includes('сигарет'));
+  const r = await tap('e:c:20261111:a1:');
+  assert.equal(net.ghPuts, 0);
+  assert.equal(r.answer.show_alert, true);
+  console.log('✓ защищённый «Детокс» в итоге не раскрывается');
+}
