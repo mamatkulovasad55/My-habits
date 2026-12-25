@@ -131,9 +131,11 @@ function inQuiet(min, settings) {
 
 /**
  * Какие напоминания должны сработать в окне минут (fromMin, toMin] дня date.
- * Возвращает [{ key, title, body, url }]; key уникален для дня — для защиты от повторов.
+ * Возвращает [{ key, title, body, url, mark }]; key уникален для дня — для защиты от повторов.
+ * mark — что отмечают кнопки под сообщением: { day, hid, sid, both } (both — Иша вместе с Витром).
+ * skipped — id привычек, для которых в этот день нажали «Не сегодня».
  */
-export function dueReminders(date, fromMin, toMin) {
+export function dueReminders(date, fromMin, toMin, { skipped = [] } = {}) {
   const data = getData();
   const settings = data.settings;
   const ctx = dayContext(date, settings);
@@ -143,7 +145,7 @@ export function dueReminders(date, fromMin, toMin) {
   const repeat = Number(settings.repeatMin) || 0;
 
   for (const h of habitsActive()) {
-    if (!isScheduled(h, date)) continue;
+    if (!isScheduled(h, date) || skipped.includes(h.id)) continue;
     if (hasStages(h)) {
       for (const s of stagesForDay(h, date, ctx)) {
         if (s.remind === false || s.start == null || stageDone(h, key, s)) continue;
@@ -151,6 +153,7 @@ export function dueReminders(date, fromMin, toMin) {
         if (!isPrayer && inQuiet(s.start, settings)) continue;
         const amount = h.type === 'count' ? ` · ${s.min === s.max || !s.max ? s.min : `${s.min}–${s.max}`} ${h.unit || ''}`.trimEnd() : '';
         const vitr = s.time?.prayer === 'isha' && s.role !== 'vitr' && h.stages.some((x) => x.role === 'vitr' && stageActive(x, date) && !stageDone(h, key, x));
+        const mark = { day: key, hid: h.id, sid: s.id, both: vitr };
         const nameFull = vitr ? `${s.name} и Витр` : s.name;
         if (inWindow(s.remindAt ?? s.start)) {
           out.push({
@@ -158,8 +161,9 @@ export function dueReminders(date, fromMin, toMin) {
             title: s.juma ? `🕌 Джума в ${fmtMin(s.start)}` : `${h.emoji} ${isPrayer ? `${nameFull} · ${fmtMin(s.start)}` : `${h.name} · ${s.name}`}`,
             body: s.juma
               ? `Пора собираться в мечеть — до Джума ${s.start - s.remindAt} мин.`
-              : isPrayer ? `Время намаза ${nameFull}. Не забудь отметить в трекере.` : `Пора${amount ? `: ${amount.replace(' · ', '')}` : ''} — отметь, когда сделаешь.`,
+              : isPrayer ? `Время намаза ${nameFull}. Отметь, когда прочитаешь.` : `Пора${amount ? `: ${amount.replace(' · ', '')}` : ''} — отметь, когда сделаешь.`,
             url: './#today',
+            mark,
           });
         }
         // Иша: время до Фаджра, поэтому два повтора — вечером и утром перед Фаджром
@@ -168,10 +172,10 @@ export function dueReminders(date, fromMin, toMin) {
           const evening = Math.min(s.start + ISHA_REPEAT_AFTER, s.end - 60);
           const both = vitr ? 'Иша и Витр ещё не отмечены' : 'Иша ещё не отмечен';
           if (inWindow(evening)) {
-            out.push({ key: `${key}:${h.id}:${s.id}:2`, title: `${h.emoji} ${both}`, body: `Время до Фаджра (${fmtMin(s.end - 1440)}). Отметь, когда прочитаешь.`, url: './#today' });
+            out.push({ key: `${key}:${h.id}:${s.id}:2`, title: `${h.emoji} ${both}`, body: `Время до Фаджра (${fmtMin(s.end - 1440)}). Отметь, когда прочитаешь.`, url: './#today', mark });
           }
           if (inWindow(s.end - 25)) {
-            out.push({ key: `${key}:${h.id}:${s.id}:3`, title: `🌅 ${both}`, body: `До Фаджра около 25 минут (${fmtMin(s.end - 1440)}). Если уже прочитал — отметь, кнопка на карточке отметит вчерашний день.`, url: './#today' });
+            out.push({ key: `${key}:${h.id}:${s.id}:3`, title: `🌅 ${both}`, body: `До Фаджра около 25 минут (${fmtMin(s.end - 1440)}). Если уже прочитал — отметь.`, url: './#today', mark });
           }
         } else if (repeat) {
           let r = s.start + repeat;
@@ -182,6 +186,7 @@ export function dueReminders(date, fromMin, toMin) {
               title: `${h.emoji} ${isPrayer ? `${s.juma ? 'Зухр' : nameFull} ещё не отмечен` : `${h.name} · ${s.name}`}`,
               body: isPrayer ? `До конца времени осталось около 25 минут (до ${fmtMin(s.end)}).` : 'Ещё не отмечено — напоминаю.',
               url: './#today',
+              mark,
             });
           }
         }
@@ -192,10 +197,10 @@ export function dueReminders(date, fromMin, toMin) {
         if (t == null) continue;
         const progress = h.type === 'check' ? '' : ` (${Math.round(valueOf(h, key) * 10) / 10}/${h.type === 'timer' ? `${h.target} мин` : `${h.target} ${h.unit || ''}`.trim()})`;
         if (inWindow(t) && !inQuiet(t, settings)) {
-          out.push({ key: `${key}:${h.id}:r${i}:1`, title: `${h.emoji} ${h.name}`, body: `Пора выполнить привычку${progress}.`, url: './#today' });
+          out.push({ key: `${key}:${h.id}:r${i}:1`, title: `${h.emoji} ${h.name}`, body: `Пора выполнить привычку${progress}.`, url: './#today', mark: { day: key, hid: h.id, sid: '', both: false } });
         }
         if (repeat && inWindow(t + repeat) && !inQuiet(t + repeat, settings)) {
-          out.push({ key: `${key}:${h.id}:r${i}:2`, title: `${h.emoji} ${h.name}`, body: `Ещё не отмечено${progress}.`, url: './#today' });
+          out.push({ key: `${key}:${h.id}:r${i}:2`, title: `${h.emoji} ${h.name}`, body: `Ещё не отмечено${progress}.`, url: './#today', mark: { day: key, hid: h.id, sid: '', both: false } });
         }
       }
     }
@@ -203,7 +208,7 @@ export function dueReminders(date, fromMin, toMin) {
 
   // вечерний чек-ин
   if (settings.checkin?.enabled && inWindow(parseHM(settings.checkin.time))) {
-    const left = habitsActive().filter((h) => isScheduled(h, date) && !isDone(h, key));
+    const left = habitsActive().filter((h) => isScheduled(h, date) && !isDone(h, key) && !skipped.includes(h.id));
     const abst = abstainAll().filter((a) => !(a.cleanDays || []).includes(key));
     if (left.length || abst.length) {
       const parts = [];

@@ -1,12 +1,14 @@
 // Cloudflare Worker — сервер трекера My Habits для Telegram Mini App.
 //  • /api/*  — API для Mini App: вход по подписи Telegram, синхронизация данных с приватным репозиторием.
-//  • /tg     — вебхук бота: отвечает только на /start кнопкой «Открыть трекер».
+//  • /tg     — вебхук бота: /start и кнопки под напоминаниями (отметить, отложить, не сегодня).
 //  • cron    — раз в минуту проверяет расписание и присылает напоминания сообщением от бота.
 import { replaceData, merge } from '../js/store.js';
 import { dueReminders } from '../js/schedule.js';
 import { stableStringify, dkey, addDays, pad, plural } from '../js/util.js';
 import { cityTz } from '../js/prayer.js';
 export { LockStore } from './lock.js';
+import { parsePress, planPress, withEvents, reminderKeyboard, snoozeMessage } from './chat.js';
+export { ChatStore } from './chat.js';
 import { verifyInitData, webhookSecret, tg, tgDocument, escHtml, openButton } from './telegram.js';
 
 const CORS = {
@@ -232,6 +234,49 @@ async function lockResetCallback(env, cq) {
   }
 }
 
+// ---------- Отметка из чата ----------
+
+async function chatOp(env, op, extra = {}) {
+  if (!env.CHAT) throw new Error('Хранилище чата не настроено');
+  const stub = env.CHAT.get(env.CHAT.idFromName('chat'));
+  const res = await stub.fetch('https://chat/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op, ...extra }) });
+  if (!res.ok) throw new Error(`Хранилище чата: ${res.status}`);
+  return res.json();
+}
+
+/** Данные для расчётов бота: с поясом, который понимает среда (в файл данных замена не попадает). */
+function useData(data) {
+  const st = data.settings;
+  const tz = effectiveTz(st);
+  replaceData(tz === st?.tz ? data : { ...data, settings: { ...st, tz } });
+  return tz;
+}
+
+/** Нажатие кнопки под напоминанием. */
+async function pressCallback(env, cq, press) {
+  const answer = (text, alert = false) => sendTg(env, 'answerCallbackQuery', { callback_query_id: cq.id, ...(text ? { text, show_alert: alert } : {}) });
+  const owner = await getOwner(env);
+  if (!owner || String(cq.from?.id) !== owner) return answer('Это чужой трекер');
+  const messageId = cq.message?.message_id;
+  if (!messageId) return answer('Сообщение устарело — открой трекер', true);
+  let plan;
+  try {
+    const remote = await getRemoteRaw(env);
+    if (!remote) return await answer('Данных пока нет — открой трекер', true);
+    // от useData до planPress нет ожиданий: данные общие для всего экземпляра
+    const { date, min } = localNow(useData(remote.data));
+    const now = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, min);
+    plan = planPress(press, { now, ts: Date.now(), messageId, pressId: cq.id, appUrl: env.APP_URL });
+    if (plan.events.length) await syncData(env, withEvents(remote.data, plan.events));
+    for (const op of ['snooze', 'skip', 'unskip']) if (plan[op]) await chatOp(env, op, { item: plan[op] });
+  } catch (e) {
+    console.error('press failed', e?.message);
+    return answer('Не получилось сохранить, нажми ещё раз', true);
+  }
+  await answer(plan.alert || plan.toast, Boolean(plan.alert));
+  if (plan.view) await sendTg(env, 'editMessageText', { chat_id: cq.message.chat.id, message_id: messageId, parse_mode: 'HTML', ...plan.view });
+}
+
 // ---------- Бот ----------
 
 async function webhook(req, env) {
@@ -241,11 +286,16 @@ async function webhook(req, env) {
     await lockResetCallback(env, update.callback_query);
     return new Response('ok');
   }
+  const press = parsePress(update.callback_query?.data);
+  if (press) {
+    await pressCallback(env, update.callback_query, press);
+    return new Response('ok');
+  }
   const msg = update.message;
   if (msg?.chat?.type === 'private' && /^\/start\b/.test(msg.text || '')) {
     await tg(env.BOT_TOKEN, 'sendMessage', {
       chat_id: msg.chat.id,
-      text: 'Привет! Это твой личный трекер привычек 🌱\n\nНажми «Открыть трекер» — всё происходит внутри приложения. Сюда я буду присылать только напоминания.',
+      text: 'Привет! Это твой личный трекер привычек 🌱\n\nНажми «Открыть трекер», чтобы добавить привычки. Сюда я буду присылать напоминания — отмечать и откладывать можно прямо под ними.',
       reply_markup: openButton(env.APP_URL),
     });
   }
@@ -443,15 +493,33 @@ async function tickUser(env, user) {
   const owner = user.chatId;
   const remote = await getRemoteRaw(env);
   if (!remote) return;
-  // расчёт времени намаза и «сейчас» — в одном и том же поясе (в сам файл данных замена не попадает)
   const st = remote.data.settings;
-  const tz = effectiveTz(st);
-  replaceData(tz === st?.tz ? remote.data : { ...remote.data, settings: { ...st, tz } });
-  const { date, min } = localNow(tz);
+  // расчёт времени намаза и «сейчас» — в одном и том же поясе
+  const { date, min } = localNow(effectiveTz(st));
+  const days = [dkey(date), dkey(addDays(date, -1))];
+  let chat = { due: [], pending: [], skips: [] };
+  try {
+    if (env.CHAT) chat = await chatOp(env, 'tick', { now: Date.now(), days });
+  } catch (e) {
+    console.error('chat store', e?.message); // без него обычные напоминания всё равно уходят
+  }
+  const skipped = (day) => chat.skips.filter((x) => x.day === day).map((x) => x.hid);
+  useData(remote.data);
   // окно в 3 минуты на случай задержки cron; повторы отсекаются по ключам
-  const due = dueReminders(date, min - 3, min);
+  const due = dueReminders(date, min - 3, min, { skipped: skipped(days[0]) });
   // вчерашний день: хвост через полночь и этапы, чьё время длится до утра (утренний повтор про Ишу)
-  if (min < 720) due.push(...dueReminders(addDays(date, -1), 1440 + min - 3, 1440 + min));
+  if (min < 720) due.push(...dueReminders(addDays(date, -1), 1440 + min - 3, 1440 + min, { skipped: skipped(days[1]) }));
+  for (const r of due) if (r.mark) r.keyboard = reminderKeyboard(r.mark, env.APP_URL);
+  const now = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, min);
+  const later = chat.due.map((item) => ({ item, msg: snoozeMessage(item, now, env.APP_URL) })).filter((x) => x.msg);
+  for (const { item, msg } of later) {
+    if (await sendTg(env, 'sendMessage', { chat_id: Number(owner), parse_mode: 'HTML', ...msg })) continue;
+    // Telegram не принял: попробуем через минуту
+    await chatOp(env, 'restore', { item }).catch((e) => console.error('chat store', e?.message));
+  }
+  // «Позже» заменяет автоматический повтор, если они приходятся на близкое время
+  const snoozed = [...later.map((x) => x.item), ...chat.pending].filter((x) => x.at - Date.now() < 45 * 60000);
+  const replaced = (r) => r.mark && /:[23]$/.test(r.key) && snoozed.some((x) => x.day === r.mark.day && x.hid === r.mark.hid && (x.sid || '') === r.mark.sid);
   // еженедельный бэкап: воскресенье с 21:00 до конца дня (догоняет, если cron пропустил минуту)
   // при включённой защите «Детокса» файл с данными в чат автоматически не отправляется (его нельзя закрыть кодом);
   // выключенный в «Профиле → Данные» еженедельный бэкап — тоже
@@ -468,13 +536,18 @@ async function tickUser(env, user) {
     changed = true;
   }
   for (const r of fresh) {
+    if (replaced(r)) {
+      state.sent.push(r.key);
+      changed = true;
+      continue;
+    }
     // Telegram передаёт параметры запуска в #хэше, поэтому экран указываем через ?query
     const url = r.url === './#checkin' ? `${env.APP_URL}?screen=checkin` : env.APP_URL;
     const ok = await sendTg(env, 'sendMessage', {
       chat_id: Number(owner),
       text: `<b>${escHtml(r.title)}</b>\n${escHtml(r.body)}`,
       parse_mode: 'HTML',
-      reply_markup: openButton(url, r.url === './#checkin' ? 'Открыть чек-ин' : 'Открыть трекер'),
+      reply_markup: r.keyboard || openButton(url, r.url === './#checkin' ? 'Открыть чек-ин' : 'Открыть трекер'),
     });
     if (ok) {
       state.sent.push(r.key);

@@ -26,3 +26,12 @@ class_name = "LockStore"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["LockStore"]
+
+# Отложенные напоминания и «Не сегодня» (кнопки под сообщениями бота)
+[[durable_objects.bindings]]
+name = "CHAT"
+class_name = "ChatStore"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["ChatStore"]
