@@ -2,6 +2,7 @@
 import { prayerTimes, tzOffsetHours, PRAYER_NAME, fmtMin } from './prayer.js';
 import { getData, habitsActive, abstainAll, getEvents, findHabit, QADA_LOG } from './store.js';
 import { isScheduled, isDone, valueOf, hasStages, stageDone, firstDay, stageActive } from './logic.js';
+import { isFast, fastReminders } from './fast.js';
 import { dkey, plural, addDays, today, parseKey, startOfDay } from './util.js';
 
 export const parseHM = (s) => {
@@ -177,7 +178,7 @@ function smallStep(date, nowMin, ctx, skipped) {
   const key = dkey(date);
   const from = dkey(addDays(date, -45));
   const often = (h) => Object.keys(getData().logs[h.id] || {}).filter((d) => d >= from).length;
-  const list = habitsActive().filter((h) => !isNamazHabit(h) && isScheduled(h, date) && !isDone(h, key) && !skipped.includes(h.id));
+  const list = habitsActive().filter((h) => !isNamazHabit(h) && !isFast(h) && isScheduled(h, date) && !isDone(h, key) && !skipped.includes(h.id));
   const h = list.sort((a, b) => often(b) - often(a))[0];
   if (!h) return null;
   const s = hasStages(h) ? currentStage(h, date, nowMin, ctx) : null;
@@ -285,6 +286,8 @@ export function dueReminders(date, fromMin, toMin, { skipped = [], tzShift = 0 }
     }
   }
 
+  out.push(...fastReminders(date, inWindow, skipped));
+
   // вечерний чек-ин
   if (settings.checkin?.enabled && inWindow(parseHM(settings.checkin.time))) {
     const left = habitsActive().filter((h) => isScheduled(h, date) && !isDone(h, key) && !skipped.includes(h.id));
@@ -305,7 +308,7 @@ export function dueReminders(date, fromMin, toMin, { skipped = [], tzShift = 0 }
   const silent = silentDays(date, tzShift);
   if (silent < LULL_DAYS) return out;
   const offer = returnOffer(date, inWindow, silent, ctx, skipped);
-  return [...out.filter((x) => x.mark && isNamazHabit(findHabit(x.mark.hid))), ...(offer ? [offer] : [])];
+  return [...out.filter((x) => x.fard || (x.mark && isNamazHabit(findHabit(x.mark.hid)))), ...(offer ? [offer] : [])];
 }
 
 

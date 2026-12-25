@@ -199,6 +199,17 @@ export function isHijriScheduled(rule, date, settings) {
   return matchesHijriRule(rule, h, monthLength(h.y, h.m, settings));
 }
 
+// ---------- Дни без поста ----------
+// 1 Шавваля и 10–13 Зуль-хиджа. НЕ СВЕРЕНО С ИМАМОМ.
+export const FAST_HOLIDAYS = [{ m: 10, d: 1 }, { m: 12, d: 10 }, { m: 12, d: 11 }, { m: 12, d: 12 }, { m: 12, d: 13 }];
+
+/** Почему пост вида fast ('fard' | 'nafl') в этот день не отмечается: 'holiday' | 'ramadan' | ''. */
+export function fastBlocked(fast, date, settings) {
+  const h = toHijri(date, settings);
+  if (FAST_HOLIDAYS.some((x) => x.m === h.m && x.d === h.d)) return 'holiday';
+  return fast === 'nafl' && h.m === 9 ? 'ramadan' : ''; // в Рамадан держат только пост Рамадана
+}
+
 export function hijriRuleText(rule) {
   const M = (m) => HIJRI_MONTHS[(+m || 1) - 1];
   switch (rule?.type) {

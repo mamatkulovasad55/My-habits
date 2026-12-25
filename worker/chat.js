@@ -3,6 +3,7 @@
 import { getData, getEvents, getLog, getStageLog, entryEvents, entryValue, findHabit, findAbstain, habitsActive, abstainAll, QADA_LOG } from '../js/store.js';
 import { stagesForDay, prayerKeyOf, isNamazHabit, prayerNotStarted, stageExpired, stageMark, qadaDebt, QADA_NAMES } from '../js/schedule.js';
 import { hasStages, stageDone, isDone, isScheduled, valueOf, goalOf, forbiddenAt, tartibHint } from '../js/logic.js';
+import { isFast, fastDebt, fastBlockText } from '../js/fast.js';
 import { fmtMin } from '../js/prayer.js';
 import { dkey, parseKey, fmtDateShort } from '../js/util.js';
 import { escHtml, openButton } from './telegram.js';
@@ -58,6 +59,7 @@ function rowsFor(t, x) {
     const done = t.both && vitrOf(x) ? [button(`✅ ${s.name}`, 'd', t, false), button(`✅ ${s.name} и Витр`, 'd', t, true)] : [button('✅ Готово', 'd', t, false)];
     return [done, [later]];
   }
+  if (isFast(h)) return [[button('✅ Держал пост', 'd', t), button('Не держал', 'n', t)]];
   const skip = isNamazHabit(h) ? null : button('Не сегодня', 'n', t); // намаз на день не отключается
   if (!s && h.type === 'count') return [[button(`+${Number(h.step) || 1} ${h.unit || ''}`.trim(), 'p', t), button('✅ Всё', 'd', t)], [later, skip]];
   return [[button('✅ Готово', 'd', t)], [later, skip]];
@@ -168,10 +170,21 @@ export function planPress(t, ctx) {
 
   if (!notDone) return already();
 
+  const blocked = fastBlockText(h, date);
+  if (blocked) return { events, alert: blocked };
+
   if (t.action === 'r') return { events, unskip: { day: t.day, hid: h.id }, toast: 'Напоминания включены', view: open() };
 
   if (t.action === 'n' && !isNamazHabit(h)) {
     if (!today) return { events, alert: 'Этот день уже прошёл' };
+    if (isFast(h)) {
+      return {
+        events,
+        skip: { day: t.day, hid: h.id },
+        toast: 'Понятно',
+        view: { text: `${titleOf(x, now)}\n${h.fast === 'fard' ? 'Не держал. Завтра этот день попадёт в долг постов.' : 'Сегодня без поста.'}`, reply_markup: keyboard([[button('✅ Всё-таки держал', 'd', t)]], appUrl) },
+      };
+    }
     return {
       events,
       skip: { day: t.day, hid: h.id },
@@ -343,6 +356,8 @@ export function summaryView(day, { now, messageId = 0, appUrl, skipped = [] }) {
   if (hidden && detox.some((a) => !(a.cleanDays || []).includes(day))) lines.push('Отметь день в приложении.');
   const debt = qadaDebt(now, minutesOf(now)).total;
   if (debt) lines.push(`Долг каза: ${debt}.`);
+  const fasts = fastDebt(now).total;
+  if (fasts) lines.push(`Долг постов: ${fasts}.`);
   return {
     text: lines.join('\n'),
     reply_markup: { inline_keyboard: [...list.slice(0, SUMMARY_ROWS).map((b) => [b]), // Telegram передаёт параметры запуска в #хэше, поэтому экран указываем через ?query

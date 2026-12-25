@@ -1,6 +1,6 @@
 // Бизнес-логика: расписания, серии, проценты, воздержание, достижения.
 import { getData, getLog, getStageLog, getEvents, habitsActive, habitsAll, abstainAll, subscribe } from './store.js';
-import { isHijriScheduled, hijriRuleText } from './hijri.js';
+import { isHijriScheduled, hijriRuleText, fastBlocked } from './hijri.js';
 import { timesFor } from './calibrate.js';
 import { fmtMin } from './prayer.js';
 import { addDays, dkey, parseKey, startOfDay, startOfWeek, today, plural, DAY_FORMS, TIMES_FORMS, WEEKDAYS_SHORT } from './util.js';
@@ -77,6 +77,7 @@ const daysIntoWeek = (d) => (d.getDay() + 6) % 7;
 
 /** Запланирована ли привычка на этот день (для дней недели/ежедневных). */
 export function isScheduled(h, date) {
+  if (h.fast && fastBlocked(h.fast, date, getData().settings)) return false;
   const s = h.schedule || { kind: 'daily' };
   if (s.kind === 'weekdays') return (s.days || []).includes(date.getDay());
   if (s.kind === 'hijri') return isHijriScheduled(s.hijri, date, getData().settings);

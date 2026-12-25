@@ -6,6 +6,7 @@ import {
   upsertHabit, upsertAbstain, removeHabit, removeAbstain, setSetting, onLocalChange,
 } from './store.js';
 import * as sync from './sync.js';
+import { isFast, fastDebt, fastTimes, fastBlockText, fastHabit, FAST_TEMPLATES, FAST_QADA_LOG } from './fast.js';
 import { importSummary, withBackup, lastBackupText, resetProgressNow } from './backup.js';
 import { qiblaBearing, distanceKm, declination, headingFromOrientation, delta, smoothHeading, isTilted, isNoisy, nearKaaba, norm360 } from './qibla.js';
 import { ACH_GROUPS, ACH_CATALOG, ACH_BADGES, badgeById, groupOf, computeAchievements, earnedFromData } from './achievements.js';
@@ -749,6 +750,10 @@ function habitCard(h, day) {
   const sub = [];
   if (h.type === 'count') sub.push(`${fmtNum(v)} / ${h.target} ${esc(h.unit || '')}`.trim());
   if (h.type === 'timer') sub.push(`<span data-live-timer="${h.id}">${fmtClock(v)}</span> / ${h.target} мин`);
+  if (isFast(h) && isScheduled(h, day)) {
+    const t = fastTimes(day);
+    sub.push(`Сухур до ${fmtMin(t.suhoor)}`, `ифтар ${fmtMin(t.iftar)}`);
+  }
   if (h.schedule?.kind === 'perWeek') sub.push(`${doneInWeek(h, day)}/${h.schedule.times} за неделю`);
   if (h.ibadah) sub.push(strengthChip(h));
   else {
@@ -827,6 +832,8 @@ function habitTap(id) {
   const v = valueOf(h, key);
   const g = goalOf(h, key);
   haptic();
+  const blocked = v < g && fastBlockText(h, state.day);
+  if (blocked) return toast(blocked);
   if (v < g) {
     // отметка выполнит привычку — её галочка один раз «прыгнет»; снятие отметки без анимации
     popId = id;
@@ -966,7 +973,12 @@ function openHabitDetail(id) {
       q('edit').onclick = () => openHabitEditor(h);
       const g = goalOf(h, key);
       const v = valueOf(h, key);
-      if (q('toggle')) q('toggle').onclick = () => (haptic(), setLog(id, key, v >= 1 ? 0 : 1));
+      if (q('toggle')) q('toggle').onclick = () => {
+        haptic();
+        const blocked = v < 1 && fastBlockText(h, state.day);
+        if (blocked) return toast(blocked);
+        setLog(id, key, v >= 1 ? 0 : 1);
+      };
       if (q('inc')) q('inc').onclick = () => (haptic(), setLog(id, key, v + (Number(h.step) || 1)));
       if (q('dec')) q('dec').onclick = () => (haptic(), setLog(id, key, Math.max(0, v - (Number(h.step) || 1))));
       if (q('input')) q('input').onchange = (e) => setLog(id, key, Math.max(0, Number(String(e.target.value).replace(',', '.')) || 0));
@@ -1244,7 +1256,7 @@ function openHabitEditor(existing) {
           <input class="field mt" data-e="emoji" placeholder="Или вставь свой эмодзи" value="" maxlength="8">
         </div>
 
-        <div class="group-title">Тип</div>
+        ${isFast(f) ? '' : `<div class="group-title">Тип</div>
         <div class="card pad">
           ${segmented('type', [{ value: 'check', label: 'Галочка' }, { value: 'count', label: 'Количество' }, { value: 'timer', label: 'Таймер' }], f.type)}
           ${f.type === 'count' ? `
@@ -1258,7 +1270,7 @@ function openHabitEditor(existing) {
               <label><span>Минут в день</span><input class="field" type="number" min="1" inputmode="numeric" data-e="target" value="${esc(f.target)}"></label>
             </div>` : ''}
           <p class="hint">${{ check: 'Просто отмечай, что сделал.', count: 'Например: 8 стаканов воды, 20 страниц, 10 000 шагов.', timer: 'Встроенный секундомер копит время за день.' }[f.type]}</p>
-        </div>
+        </div>`}
 
         <div class="group-title">Расписание</div>
         <div class="card pad">
@@ -1267,17 +1279,17 @@ function openHabitEditor(existing) {
           ${f.schedule.kind === 'weekdays' ? `<div class="chips">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button class="chip ${f.schedule.days.includes(d) ? 'is-active' : ''}" style="--c:${f.color}" data-wd="${d}">${WEEKDAYS_SHORT[d]}</button>`).join('')}</div>` : ''}
           ${f.schedule.kind === 'perWeek' ? `<div class="inline-stepper"><button class="round-btn sm" data-e="tm">${icon.minus(16)}</button><span><b>${f.schedule.times}</b> ${plural(f.schedule.times, ['раз', 'раза', 'раз'])} в неделю</span><button class="round-btn sm" data-e="tp">${icon.plus(16)}</button></div>` : ''}
         </div>
-        <div class="card pad mt">
+        ${isFast(f) ? '' : `<div class="card pad mt">
           <label class="switch-row"><span><b>Ибадат</b><br><span class="muted small">Главная метрика — сила привычки: пропуск не обнуляет прогресс</span></span><input type="checkbox" class="switch" data-e="ibadah" ${f.ibadah ? 'checked' : ''}></label>
         </div>
-        ${stagesSection(f)}
+        ${stagesSection(f)}`}
       </div>`,
     mount: (api) => {
       const el = api.el;
       const q = (s) => el.querySelector(`[data-e=${s}]`);
       const saveBtn = q('save');
       q('cancel').onclick = () => api.close();
-      q('ibadah').onchange = (e) => (f.ibadah = e.target.checked);
+      if (q('ibadah')) q('ibadah').onchange = (e) => (f.ibadah = e.target.checked);
       q('name').oninput = (e) => {
         f.name = e.target.value;
         saveBtn.disabled = !f.name.trim();
@@ -1927,6 +1939,7 @@ const PROFILE_SUBS = {
   madhab: { title: 'Мазхаб', body: () => madhabSection() },
   prayer: { title: 'Время намаза', body: () => prayerSection() },
   juma: { title: 'Джума', body: () => jumaSection() },
+  fast: { title: 'Пост', body: () => fastSection() },
   qada: { title: 'Каза', body: () => qadaSettingsSection() },
   hijri: { title: 'Хиджрийский календарь', body: () => hijriSection() },
   routine: { title: 'Режим дня', body: () => routineSection() },
@@ -2007,6 +2020,7 @@ function viewProfile() {
       ${navRow('prayer', { label: 'Время намаза', value: src.kind === 'formula' ? 'По формуле' : 'Сверено', glyph: 'dome', tint: 'var(--green)' })}
       ${navRow('juma', { label: 'Джума', value: st.juma.enabled ? 'Вкл' : 'Выкл', glyph: 'calendar', tint: 'var(--green)' })}
       ${navRow('qada', { label: 'Каза', value: d.total ? `Осталось ${d.total}` : 'Нет долгов', glyph: 'hourglass', tint: 'var(--orange)' })}
+      ${navRow('fast', { label: 'Пост', value: fastValue(), glyph: 'sun', tint: 'var(--indigo)' })}
       ${navRow('hijri', { label: 'Хиджрийский календарь', value: formatHijri(toHijri(today(), st)), glyph: 'moon', tint: 'var(--indigo)', below: true })}
     </div>
 
@@ -2484,6 +2498,58 @@ function qadaSettingsSection() {
     </div>`;
 }
 
+// ---------- Пост ----------
+
+function fastValue() {
+  const n = fastDebt().total;
+  if (n) return `Долг ${n}`;
+  return habitsActive().some(isFast) ? 'Вкл' : 'Выкл';
+}
+
+function fastSection() {
+  const st = getData().settings.fasts;
+  const t = fastTimes(today());
+  const d = fastDebt();
+  const days = d.missed.slice(0, 3).map((k) => fmtDateShort(parseKey(k))).join(', ');
+  const parts = [d.missed.length ? `Рамадан: ${days}${d.missed.length > 3 ? ` и ещё ${d.missed.length - 3}` : ''}` : '', d.oldLeft ? `старый долг: ${d.oldLeft}` : ''].filter(Boolean);
+  const on = (id) => habitsActive().some((h) => h.id === id);
+  const sw = (key, label) => `<label class="row static switch-row"><span>${label}</span><input type="checkbox" class="switch" data-set-bool="fasts.${key}" ${st[key] !== false ? 'checked' : ''}></label>`;
+  return `
+    <div class="group-title first">Какие посты держу</div>
+    <div class="card list-group">${FAST_TEMPLATES.map((x) => `<label class="row static switch-row"><span class="row-main"><span>${x.emoji} ${esc(x.name)}</span><span class="muted">${esc(x.hint)}</span></span><input type="checkbox" class="switch" data-fast="${x.id}" ${on(x.id) ? 'checked' : ''}></label>`).join('')}</div>
+    <p class="hint">В дни поста карточка появится на «Сегодня». 1 Шавваля и 10–13 Зуль-хиджа пост не отмечается, а в Рамадан добровольные посты скрыты.</p>
+    <div class="group-title">Долг постов</div>
+    <div class="card list-group">
+      <div class="row static"><div class="row-main"><b>${d.total ? `Осталось ${d.total}` : 'Долгов нет'}</b>${parts.length ? `<span class="muted">${esc(parts.join(' · '))}</span>` : ''}</div>${d.total ? '<button class="pill qada-pill" data-fast-repay>+ Восполнил</button>' : ''}</div>
+      <label class="row static switch-row"><span>Старый долг</span><input class="field compact" type="number" min="0" inputmode="numeric" data-fast-old value="${Number(st.old) || 0}"></label>
+    </div>
+    <p class="hint">Пропущенный день Рамадана попадает сюда сам на следующий день. Правила восполнения уточни у имама.</p>
+    <div class="group-title">Время и напоминания</div>
+    <div class="card list-group">
+      <div class="row static"><div class="row-main"><b>Сухур до ${fmtMin(t.suhoor)} · ифтар ${fmtMin(t.iftar)}</b><span class="muted">сегодня, Фаджр в ${fmtMin(t.fajr)}</span></div></div>
+      <label class="row static switch-row"><span>Запас перед Фаджром</span><select class="field compact" data-set="fasts.margin" data-num>${[0, 5, 10, 15, 20, 30].map((m) => `<option value="${m}" ${Number(st.margin) === m ? 'selected' : ''}>${m ? `${m} мин` : 'нет'}</option>`).join('')}</select></label>
+      ${sw('eve', 'Накануне после Иши')}${sw('suhoor', 'За 20 минут до конца сухура')}${sw('iftar', 'Время ифтара')}
+    </div>
+    <p class="hint">Напоминания о посте приходят и в тихие часы.</p>`;
+}
+
+function mountFast() {
+  view.querySelectorAll('[data-fast]').forEach((inp) => (inp.onchange = () => {
+    const t = FAST_TEMPLATES.find((x) => x.id === inp.dataset.fast);
+    const h = habitsAll().find((x) => x.id === t.id);
+    if (inp.checked) upsertHabit(h ? { id: t.id, archived: false } : fastHabit(t));
+    else if (h) upsertHabit({ id: t.id, archived: true }); // история и долг остаются
+  }));
+  const old = view.querySelector('[data-fast-old]');
+  if (old) old.onchange = () => setSetting('fasts.old', Math.max(0, Math.round(Number(old.value)) || 0));
+  const repay = view.querySelector('[data-fast-repay]');
+  if (repay) repay.onclick = () => {
+    haptic(12);
+    addEvent(FAST_QADA_LOG, todayKey(), 1, '', Date.now(), 'fast_qada');
+    toast('Пост восполнен: −1 из долга', { action: 'Отменить', onAction: () => addEvent(FAST_QADA_LOG, todayKey(), -1) });
+  };
+}
+
 function mountPrefs() {
   view.querySelectorAll('[data-set]').forEach((inp) => (inp.onchange = () => {
     const v = 'num' in inp.dataset ? Number(inp.value) : inp.value;
@@ -2497,6 +2563,7 @@ function mountPrefs() {
   }));
   mountCalibration();
   mountHijri();
+  mountFast();
   view.querySelectorAll('[data-seg=asr] button').forEach((b) => (b.onclick = () => setSetting('prayer.asr', b.dataset.value)));
   const calc = view.querySelector('#qada-calc');
   if (calc) calc.onclick = () => {
@@ -2641,7 +2708,7 @@ const DANGER = {
     confirm: 'Сбросить прогресс',
     gone: ['Все отметки и зикры', 'Заметки и достижения', 'История восполнения каза', 'Попытки и чистые дни детокса'],
     kept: ['Привычки с этапами и расписаниями', 'Детоксы — отсчёт с этой минуты', 'Архив, настройки и ниййа'],
-    note: 'Долг каза переносится в остаток числом, новые пропуски считаются с завтрашнего дня. Перед сбросом бэкап придёт в бота.',
+    note: 'Долг каза и постов переносится в остаток числом, новые пропуски считаются с завтрашнего дня. Перед сбросом бэкап придёт в бота.',
     run: () => {
       resetProgressNow();
       updateLocal((l) => (l.timers = {}));
@@ -2655,11 +2722,11 @@ const DANGER = {
     word: 'УДАЛИТЬ',
     confirm: 'Удалить всё',
     gone: ['Привычки и детоксы', 'Вся история, зикры и заметки', 'Достижения и ниййа'],
-    kept: ['Настройки: город, время намаза', 'Остаток старого долга каза'],
+    kept: ['Настройки: город, время намаза', 'Остаток старого долга каза и постов'],
     note: 'Данные удалятся и в репозитории. Перед удалением бэкап придёт в бота.',
     run: () => {
       const debt = qadaDebt().byPrayer;
-      resetAll(Object.fromEntries(QADA_KEYS.map((k) => [k, debt[k].oldLeft])));
+      resetAll(Object.fromEntries(QADA_KEYS.map((k) => [k, debt[k].oldLeft])), Date.now(), fastDebt().oldLeft);
       updateLocal((l) => (l.timers = {}));
       storageRemove(DHIKR_PENDING_KEY);
       toast('Все данные удалены');
