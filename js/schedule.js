@@ -133,6 +133,7 @@ function inQuiet(min, settings) {
  * Какие напоминания должны сработать в окне минут (fromMin, toMin] дня date.
  * Возвращает [{ key, title, body, url, mark }]; key уникален для дня — для защиты от повторов.
  * mark — что отмечают кнопки под сообщением: { day, hid, sid, both } (both — Иша вместе с Витром).
+ * summary — день, для которого бот вместо title/body присылает итог дня с кнопками.
  * skipped — id привычек, для которых в этот день нажали «Не сегодня».
  */
 export function dueReminders(date, fromMin, toMin, { skipped = [] } = {}) {
@@ -217,7 +218,7 @@ export function dueReminders(date, fromMin, toMin, { skipped = [] } = {}) {
       if (abst.length) parts.push(settings.privacy?.enabled ? 'отметь день в приложении' : `отметь чистый день: ${abst.map((a) => a.name).join(', ')}`);
       const debt = qadaDebt(date, toMin).total;
       if (debt) parts.push(`долг каза: ${debt}`);
-      out.push({ key: `${key}:checkin`, title: '🌙 Вечерний чек-ин', body: parts.join('; ').replace(/^./, (c) => c.toUpperCase()), url: './#checkin' });
+      out.push({ key: `${key}:checkin`, title: '🌙 Вечерний чек-ин', body: parts.join('; ').replace(/^./, (c) => c.toUpperCase()), url: './#checkin', summary: key });
     }
   }
   return out;

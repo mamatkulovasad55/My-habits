@@ -155,12 +155,12 @@ async function cronAt(d, privacy) {
   return net.tg;
 }
 let sent = await cronAt(15, false); // воскресенье
-const textOf = (s) => s.filter((x) => x.method === 'sendMessage').map((x) => x.body.text).join('\n');
-assert.match(textOf(sent), /отметь чистый день: Без сигарет/);
+const textOf = (s) => s.filter((x) => x.method === 'sendMessage').map((x) => x.body.text + JSON.stringify(x.body.reply_markup)).join('\n'); // с подписями кнопок
+assert.match(textOf(sent), /Без сигарет · чистый день/);
 assert.ok(sent.some((x) => x.method === 'sendDocument'), 'без защиты автобэкап уходит');
 sent = await cronAt(15, true);
 assert.doesNotMatch(textOf(sent), /Без сигарет/, 'при защите — без названия');
-assert.match(textOf(sent), /отметь день в приложении/);
+assert.match(textOf(sent), /Отметь день в приложении/);
 assert.ok(!sent.some((x) => x.method === 'sendDocument'), 'при защите автобэкап не отправляется');
 console.log('✓ бот: при защите чек-ин без названий, автобэкап не отправляется; без защиты — как раньше');
 

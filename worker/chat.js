@@ -1,8 +1,8 @@
 // Отметка привычек прямо из сообщений бота: кнопки под напоминанием, ответы на нажатия, отложенные напоминания.
-// planPress/snoozeMessage — чистая логика над данными из store.js (без сети), её вызывает worker/index.js.
-import { getData, getEvents, getLog, getStageLog, entryEvents, entryValue, findHabit, QADA_LOG } from '../js/store.js';
-import { stagesForDay, prayerKeyOf, isNamazHabit, prayerNotStarted, stageExpired, qadaDebt, QADA_NAMES } from '../js/schedule.js';
-import { hasStages, stageDone, isDone, goalOf, forbiddenAt, tartibHint } from '../js/logic.js';
+// planPress/summaryView/snoozeMessage — чистая логика над данными из store.js (без сети), её вызывает worker/index.js.
+import { getData, getEvents, getLog, getStageLog, entryEvents, entryValue, findHabit, findAbstain, habitsActive, abstainAll, QADA_LOG } from '../js/store.js';
+import { stagesForDay, prayerKeyOf, isNamazHabit, prayerNotStarted, stageExpired, stageMark, qadaDebt, QADA_NAMES } from '../js/schedule.js';
+import { hasStages, stageDone, isDone, isScheduled, valueOf, goalOf, forbiddenAt, tartibHint } from '../js/logic.js';
 import { fmtMin } from '../js/prayer.js';
 import { dkey, parseKey, fmtDateShort } from '../js/util.js';
 import { escHtml, openButton } from './telegram.js';
@@ -251,6 +251,120 @@ export function planPress(t, ctx) {
   return mark('', 'Отмечено');
 }
 
+// ---------- Вечерний итог ----------
+// Одно сообщение-список: ⬜ — не отмечено, ✅ — отмечено здесь (повторное нажатие снимает отметку).
+// callback_data — как у напоминаний, но с приставкой `e:`. Кроме действий planPress:
+//  c чистый день детокса · x снять чистый день · b назад к списку
+
+const SUMMARY_ROWS = 15;
+
+export function parseSummaryPress(data) {
+  const s = String(data || '');
+  return s.startsWith('e:') ? parsePress(`m:${s.slice(2)}`) : null;
+}
+
+const summaryButton = (text, action, t) => {
+  const b = button(text, action, { ...t, both: false });
+  return b && { ...b, callback_data: `e:${b.callback_data.slice(2)}` };
+};
+
+/** Сколько осталось снять из отмеченного этим сообщением (по этапу или по всей привычке). */
+function markedHere(hid, day, messageId, sid) {
+  if (!messageId) return 0;
+  return getEvents(hid, day).reduce((n, e) => n + (String(e.id).startsWith(`b${messageId}-`) && (sid == null || (e.s || '') === sid) ? e.d || 0 : 0), 0);
+}
+
+/**
+ * Итог дня: { text, reply_markup }. ctx — { now, messageId, appUrl, skipped }.
+ * messageId есть только у уже отправленного сообщения: по нему видно, что отмечено в нём самом.
+ */
+export function summaryView(day, { now, messageId = 0, appUrl, skipped = [] }) {
+  const date = parseKey(day);
+  const { settings } = getData();
+  const habits = habitsActive().filter((h) => !skipped.includes(h.id) && (isScheduled(h, date) || markedHere(h.id, day, messageId)));
+  const rows = [];
+  for (const h of habits) {
+    if (isNamazHabit(h)) {
+      // намазы — по одному: у каждого своё время и свои вопросы
+      for (const s of stagesForDay(h, date)) {
+        const done = stageDone(h, day, s);
+        if (done ? markedHere(h.id, day, messageId, s.id) <= 0 : prayerNotStarted(date, s, now) != null) continue;
+        const kind = done && stageMark(h, day, s)?.k === 'qada' ? ' · каза' : '';
+        rows.push(summaryButton(`${done ? '✅' : '⬜'} ${s.name}${kind}`, done ? 'u' : 'd', { day, hid: h.id, sid: s.id }));
+      }
+      continue;
+    }
+    const done = isDone(h, day);
+    if (done && markedHere(h.id, day, messageId) <= 0) continue;
+    const part = h.type === 'check' ? (hasStages(h) && !done ? ` · ${valueOf(h, day)} из ${goalOf(h, day)}` : '') : ` · ${progressText(h, day)}`;
+    rows.push(summaryButton(`${done ? '✅' : '⬜'} ${`${h.emoji || ''} ${h.name}`.trim()}${part}`, done ? 'u' : 'd', { day, hid: h.id }));
+  }
+  const detox = abstainAll();
+  const hidden = Boolean(settings.privacy?.enabled); // защищённый раздел: названия в чат не попадают
+  if (!hidden) {
+    for (const a of detox) {
+      const clean = (a.cleanDays || []).includes(day);
+      rows.push(summaryButton(`${clean ? '✅' : '⬜'} ${`${a.emoji || ''} ${a.name}`.trim()} · чистый день`, clean ? 'x' : 'c', { day, hid: a.id }));
+    }
+  }
+  const list = rows.filter(Boolean);
+  const left = list.filter((b) => b.text.startsWith('⬜')).length;
+  const total = habits.length;
+  const doneCount = habits.filter((h) => isDone(h, day)).length;
+  const lines = [`<b>🌙 Итог дня${day === dkey(now) ? '' : ` · ${fmtDateShort(date)}`}</b>`];
+  if (total) lines.push(`Привычки: ${doneCount} из ${total}.`);
+  if (left) lines.push('Нажми на то, что уже сделано.');
+  else if (doneCount === total) lines.push('Всё отмечено 🎉');
+  if (list.length > SUMMARY_ROWS) lines.push('Остальное — в трекере.');
+  if (hidden && detox.some((a) => !(a.cleanDays || []).includes(day))) lines.push('Отметь день в приложении.');
+  const debt = qadaDebt(now, minutesOf(now)).total;
+  if (debt) lines.push(`Долг каза: ${debt}.`);
+  return {
+    text: lines.join('\n'),
+    reply_markup: { inline_keyboard: [...list.slice(0, SUMMARY_ROWS).map((b) => [b]), // Telegram передаёт параметры запуска в #хэше, поэтому экран указываем через ?query
+      ...openButton(`${appUrl}?screen=checkin`, 'Открыть чек-ин').inline_keyboard] },
+  };
+}
+
+/**
+ * Нажатие в итоге дня. Возвращает { toast, alert, events, abstain, view }.
+ * view — только вопрос (каза, Джума, порядок восполнения); без него сообщение перерисовывается summaryView.
+ */
+export function planSummaryPress(t, ctx) {
+  if (t.action === 'b') return { events: [] };
+  if (t.action === 'c' || t.action === 'x') {
+    const a = findAbstain(t.hid);
+    if (!a || getData().settings.privacy?.enabled) return { events: [], alert: 'Отметь это в приложении' };
+    const days = new Set(a.cleanDays || []);
+    if (days.has(t.day) === (t.action === 'c')) return { events: [], toast: 'Уже отмечено' };
+    if (t.action === 'c') days.add(t.day);
+    else days.delete(t.day);
+    return { events: [], abstain: { ...a, cleanDays: [...days].sort(), updatedAt: Math.max(ctx.ts, (a.updatedAt || 0) + 1) }, toast: t.action === 'c' ? 'Чистый день' : 'Отметка снята' };
+  }
+  // planPress снимает всё, что отмечено сообщением; в списке у каждого намаза своя кнопка — снимаем только его
+  const plan = (sid) => {
+    const p = planPress({ ...t, sid }, ctx);
+    return t.action === 'u' ? { ...p, events: p.events.filter((e) => (e.ev.s || '') === sid) } : p;
+  };
+  const h = findHabit(t.hid);
+  if (h && hasStages(h) && !t.sid) {
+    // привычка с этапами отмечается целиком
+    const plans = stagesForDay(h, parseKey(t.day)).map((s) => plan(s.id));
+    const events = plans.flatMap((p) => p.events);
+    return { events, toast: !events.length ? 'Уже отмечено' : t.action === 'u' ? 'Отметка снята' : 'Отмечено' };
+  }
+  const p = plan(t.sid);
+  const question = p.view?.reply_markup.inline_keyboard.flat().filter((b) => /^m:[qwljzfgt]:/.test(b.callback_data || '')) || [];
+  if (!question.length) return { events: p.events, toast: p.toast, alert: p.alert };
+  return {
+    events: p.events,
+    view: {
+      text: p.view.text,
+      reply_markup: { inline_keyboard: [...question.map((b) => [{ ...b, callback_data: `e:${b.callback_data.slice(2)}` }]), [summaryButton('‹ Назад', 'b', t)]] },
+    },
+  };
+}
+
 /** Данные с добавленными событиями (для слияния с репозиторием). */
 export function withEvents(data, events) {
   const logs = { ...data.logs };
@@ -306,6 +420,8 @@ export class ChatStore {
       case 'unskip':
         await save({ skips: skips.filter((x) => !sameSkip(x)) });
         return { ok: true };
+      case 'skips':
+        return { ok: true, skips };
       case 'tick': {
         // наступившие сразу убираются: лучше не прислать одно напоминание, чем слать его каждую минуту
         const due = snooze.filter((x) => x.at <= now);

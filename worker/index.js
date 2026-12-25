@@ -7,7 +7,7 @@ import { dueReminders } from '../js/schedule.js';
 import { stableStringify, dkey, addDays, pad, plural } from '../js/util.js';
 import { cityTz } from '../js/prayer.js';
 export { LockStore } from './lock.js';
-import { parsePress, planPress, withEvents, reminderKeyboard, snoozeMessage } from './chat.js';
+import { parsePress, planPress, parseSummaryPress, planSummaryPress, summaryView, withEvents, reminderKeyboard, snoozeMessage } from './chat.js';
 export { ChatStore } from './chat.js';
 import { verifyInitData, webhookSecret, tg, tgDocument, escHtml, openButton } from './telegram.js';
 
@@ -252,8 +252,8 @@ function useData(data) {
   return tz;
 }
 
-/** Нажатие кнопки под напоминанием. */
-async function pressCallback(env, cq, press) {
+/** Нажатие кнопки под напоминанием или в итоге дня (summary). */
+async function pressCallback(env, cq, press, summary = false) {
   const answer = (text, alert = false) => sendTg(env, 'answerCallbackQuery', { callback_query_id: cq.id, ...(text ? { text, show_alert: alert } : {}) });
   const owner = await getOwner(env);
   if (!owner || String(cq.from?.id) !== owner) return answer('Это чужой трекер');
@@ -263,11 +263,21 @@ async function pressCallback(env, cq, press) {
   try {
     const remote = await getRemoteRaw(env);
     if (!remote) return await answer('Данных пока нет — открой трекер', true);
+    const skips = summary && env.CHAT ? (await chatOp(env, 'skips').catch(() => ({ skips: [] }))).skips : [];
     // от useData до planPress нет ожиданий: данные общие для всего экземпляра
     const { date, min } = localNow(useData(remote.data));
     const now = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, min);
-    plan = planPress(press, { now, ts: Date.now(), messageId, pressId: cq.id, appUrl: env.APP_URL });
-    if (plan.events.length) await syncData(env, withEvents(remote.data, plan.events));
+    plan = (summary ? planSummaryPress : planPress)(press, { now, ts: Date.now(), messageId, pressId: cq.id, appUrl: env.APP_URL });
+    let data = remote.data;
+    if (plan.events.length || plan.abstain) {
+      data = withEvents(data, plan.events);
+      if (plan.abstain) data = { ...data, abstain: data.abstain.map((a) => (a.id === plan.abstain.id ? plan.abstain : a)) };
+      data = await syncData(env, data);
+    }
+    if (summary && !plan.view && !plan.alert) {
+      useData(data);
+      plan.view = summaryView(press.day, { now, messageId, appUrl: env.APP_URL, skipped: skips.filter((x) => x.day === press.day).map((x) => x.hid) });
+    }
     for (const op of ['snooze', 'skip', 'unskip']) if (plan[op]) await chatOp(env, op, { item: plan[op] });
   } catch (e) {
     console.error('press failed', e?.message);
@@ -289,6 +299,11 @@ async function webhook(req, env) {
   const press = parsePress(update.callback_query?.data);
   if (press) {
     await pressCallback(env, update.callback_query, press);
+    return new Response('ok');
+  }
+  const evening = parseSummaryPress(update.callback_query?.data);
+  if (evening) {
+    await pressCallback(env, update.callback_query, evening, true);
     return new Response('ok');
   }
   const msg = update.message;
@@ -509,8 +524,11 @@ async function tickUser(env, user) {
   const due = dueReminders(date, min - 3, min, { skipped: skipped(days[0]) });
   // вчерашний день: хвост через полночь и этапы, чьё время длится до утра (утренний повтор про Ишу)
   if (min < 720) due.push(...dueReminders(addDays(date, -1), 1440 + min - 3, 1440 + min, { skipped: skipped(days[1]) }));
-  for (const r of due) if (r.mark) r.keyboard = reminderKeyboard(r.mark, env.APP_URL);
   const now = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, min);
+  for (const r of due) {
+    if (r.mark) r.keyboard = reminderKeyboard(r.mark, env.APP_URL);
+    else if (r.summary) r.view = summaryView(r.summary, { now, appUrl: env.APP_URL, skipped: skipped(r.summary) });
+  }
   const later = chat.due.map((item) => ({ item, msg: snoozeMessage(item, now, env.APP_URL) })).filter((x) => x.msg);
   for (const { item, msg } of later) {
     if (await sendTg(env, 'sendMessage', { chat_id: Number(owner), parse_mode: 'HTML', ...msg })) continue;
@@ -541,13 +559,10 @@ async function tickUser(env, user) {
       changed = true;
       continue;
     }
-    // Telegram передаёт параметры запуска в #хэше, поэтому экран указываем через ?query
-    const url = r.url === './#checkin' ? `${env.APP_URL}?screen=checkin` : env.APP_URL;
     const ok = await sendTg(env, 'sendMessage', {
       chat_id: Number(owner),
-      text: `<b>${escHtml(r.title)}</b>\n${escHtml(r.body)}`,
       parse_mode: 'HTML',
-      reply_markup: r.keyboard || openButton(url, r.url === './#checkin' ? 'Открыть чек-ин' : 'Открыть трекер'),
+      ...(r.view || { text: `<b>${escHtml(r.title)}</b>\n${escHtml(r.body)}`, reply_markup: r.keyboard || openButton(env.APP_URL) }),
     });
     if (ok) {
       state.sent.push(r.key);
