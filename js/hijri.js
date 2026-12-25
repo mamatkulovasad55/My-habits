@@ -179,6 +179,7 @@ export const formatHijri = (h) => `${h.d} ${HIJRI_MONTHS[h.m - 1]} ${h.y}`;
 // { type: 'date', m: 12, d: 9 } — конкретная дата
 // { type: 'range', m: 9, from: -10, to: -1 } — диапазон; отрицательные — от конца месяца (−1 = последний день)
 // { type: 'month', m: 9 } — месяц целиком
+// eve: true — тот же день, но вечером накануне
 
 const resolveDay = (x, len) => (Number(x) < 0 ? len + 1 + Number(x) : Number(x));
 
@@ -195,7 +196,8 @@ export function matchesHijriRule(rule, h, monthLen) {
 
 /** Попадает ли календарный день под хиджрийское правило (с учётом сдвигов пользователя). */
 export function isHijriScheduled(rule, date, settings) {
-  const h = toHijri(date, settings);
+  // eve — вечер накануне (таравих): хиджрийские сутки начинаются с Магриба
+  const h = toHijri(rule?.eve ? new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1) : date, settings);
   return matchesHijriRule(rule, h, monthLength(h.y, h.m, settings));
 }
 
@@ -219,7 +221,7 @@ export function hijriRuleText(rule) {
       if (+rule.from < 0 && +rule.to === -1) return `Последние ${-rule.from} дней · ${M(rule.m)}`;
       return `${rule.from}–${rule.to} ${M(rule.m)}`;
     }
-    case 'month': return `Весь ${M(rule.m)}`;
+    case 'month': return rule.eve ? `Вечера · ${M(rule.m)}` : `Весь ${M(rule.m)}`;
     default: return 'Хиджрийский календарь';
   }
 }

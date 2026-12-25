@@ -57,7 +57,7 @@ function seed() {
 
 /** home — ответ checkHomeScreenStatus ('missed' | 'unknown' | 'added' | 'unsupported'), days — сколько разных дней открывали приложение. */
 /** compass — курс телефона в градусах для замоканного WebApp.DeviceOrientation (absolute); null — датчика нет. */
-async function openApp(b, scheme, { locked = false, home = 'unsupported', days = 1, compass = null, tweak = null } = {}) {
+async function openApp(b, scheme, { locked = false, home = 'unsupported', days = 1, compass = null, tweak = null, now = NOW } = {}) {
   const ctx = await b.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 740 }, colorScheme: scheme, locale: 'ru-RU', timezoneId: 'Asia/Tashkent' });
   let remote = seed();
   if (locked) remote.settings.privacy = { ...remote.settings.privacy, enabled: true };
@@ -100,7 +100,7 @@ async function openApp(b, scheme, { locked = false, home = 'unsupported', days =
       stop(cb){ this.isStarted = false; clearInterval(window.__home.timer); window.__home.stopped = (window.__home.stopped || 0) + 1; cb && cb(true); return this; } },`}
     BackButton: { show(){}, hide(){}, onClick(){} }, HapticFeedback: { impactOccurred(){}, notificationOccurred(){}, selectionChanged(){} } } };`);
   const p = await ctx.newPage();
-  await p.clock.install({ time: NOW });
+  await p.clock.install({ time: now });
   p.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   p.on('console', (m) => m.type() === 'error' && !/Failed to load resource|ERR_/.test(m.text()) && errors.push(`console: ${m.text()}`));
   await p.goto(BASE);
@@ -760,6 +760,56 @@ for (const scheme of (process.env.E2E_SCHEME || 'light,dark').split(',')) {
     ok((await f.p.evaluate(() => JSON.parse(localStorage.getItem('myhabits:data:v1')).habits.find((h) => h.id === 'fast-monthu'))).fast === 'nafl', 'после правки это по-прежнему пост');
     ok(!f.errors.length, `без ошибок JS${f.errors.length ? `:\n      ${f.errors.join('\n      ')}` : ''}`);
     await f.ctx.close();
+  }
+
+  console.log('Рамадан');
+  {
+    // до Рамадана: строка в профиле есть, карточки на «Сегодня» нет, программа включается
+    const b = await openApp(browser, scheme);
+    await go(b.p, 'today');
+    ok(!(await b.p.locator('.ramadan-card').count()), 'в ноябре карточки на «Сегодня» нет');
+    await go(b.p, 'profile/ramadan');
+    ok(/^Через \d+ (день|дня|дней)$/.test(await text(b.p, '.ramadan-day')), `до начала: ${await text(b.p, '.ramadan-day')}`);
+    for (const id of ['fast-ramadan', 'ramadan-taraweeh', 'ramadan-quran']) {
+      await b.p.click(`#view [data-ramadan=${id}]`);
+      await b.p.waitForTimeout(200);
+    }
+    await b.p.selectOption('#view [data-ramadan-set=khatm]', '2');
+    await b.p.waitForTimeout(300);
+    const program = await b.p.evaluate(() => JSON.parse(localStorage.getItem('myhabits:data:v1')).habits.filter((h) => /ramadan/.test(h.id)));
+    ok(program.length === 3 && program.find((h) => h.id === 'ramadan-quran').target === 42, 'программа: три привычки, два хатма — 42 стр. в день');
+    ok(!b.errors.length, `без ошибок JS${b.errors.length ? `:\n      ${b.errors.join('\n      ')}` : ''}`);
+    await b.ctx.close();
+
+    // день 12
+    const at = Date.parse('2027-02-19T15:00:00+05:00');
+    const mark = (days, v) => Object.fromEntries(days.map((n) => [new Date(Date.UTC(2027, 1, 7 + n)).toISOString().slice(0, 10), { ev: [{ id: `e${n}`, ts: at, d: v }], t: at, v }]));
+    const m = await openApp(browser, scheme, {
+      now: at,
+      tweak: (d) => {
+        d.habits.push(...program.map((h) => ({ ...h, createdAt: Date.UTC(2027, 0, 20), archived: false })));
+        d.logs['fast-ramadan'] = mark([1, 2, 3, 4, 6, 7, 8, 9, 10, 11], 1);
+        d.logs['ramadan-taraweeh'] = mark([0, 1, 2, 4, 6, 9], 1);
+        d.logs['ramadan-quran'] = mark([1, 2, 3, 4, 5, 6, 7], 20);
+      },
+    });
+    await go(m.p, 'today');
+    ok(/Рамадан · день 12 из 29/.test(await text(m.p, '.ramadan-card')), '«Сегодня»: день 12 из 29');
+    ok(/Осталось: пост, таравих, чтение Корана/.test(await text(m.p, '.ramadan-card')), 'карточка: что осталось сегодня');
+    await shot(m.p, `ramadan-today-${scheme}`);
+    await m.p.click('.ramadan-card');
+    await m.p.waitForSelector('.ramadan-grid');
+    await m.p.waitForTimeout(400);
+    ok((await text(m.p, '.ramadan-day')) === 'День 12 из 29', 'экран программы: день 12 из 29');
+    ok((await m.p.locator('.rd.is-done').count()) === 10 && (await m.p.locator('.rd.is-missed').count()) === 1 && (await m.p.locator('.rd.is-today').count()) === 1, 'сетка: 10 отмечено, 1 пропуск, сегодня');
+    ok(/Долг постов: 1/.test(await m.p.innerText('#view')), 'долг постов виден');
+    ok((await overflowX(m.p)) <= 0, 'без горизонтальной прокрутки');
+    const small = [...(await smallTargets(m.p, '#view label.row')), ...(await smallInputs(m.p))];
+    ok(!small.length, `зоны нажатия и поля${small.length ? `: ${small.join(', ')}` : ''}`);
+    await m.p.setViewportSize({ width: 390, height: 1250 });
+    await shot(m.p, `ramadan-${scheme}`);
+    ok(!m.errors.length, `без ошибок JS${m.errors.length ? `:\n      ${m.errors.join('\n      ')}` : ''}`);
+    await m.ctx.close();
   }
 
   console.log('Экран блокировки');

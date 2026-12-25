@@ -7,6 +7,7 @@ import {
 } from './store.js';
 import * as sync from './sync.js';
 import { isFast, fastDebt, fastTimes, fastBlockText, fastHabit, FAST_TEMPLATES, FAST_QADA_LOG } from './fast.js';
+import { ramadanAt, ramadanStats, ramadanHabit, programHabits, leftToday, quranDaily, RAMADAN_TEMPLATES, QURAN_ID, CARD_BEFORE, CARD_AFTER } from './ramadan.js';
 import { importSummary, withBackup, lastBackupText, resetProgressNow } from './backup.js';
 import { qiblaBearing, distanceKm, declination, headingFromOrientation, delta, smoothHeading, isTilted, isNoisy, nearKaaba, norm360 } from './qibla.js';
 import { ACH_GROUPS, ACH_CATALOG, ACH_BADGES, badgeById, groupOf, computeAchievements, earnedFromData } from './achievements.js';
@@ -203,6 +204,7 @@ function viewToday() {
     <nav class="week-strip">${strip}</nav>
     ${abstChips}
     ${summary}
+    ${isToday ? ramadanCard() : ''}
     ${dkey(state.day) === todayKey() ? tzBanner() : ''}
     ${namazBanner()}
     ${due.length ? `<section class="list">${due.map((h) => habitCard(h, day)).join('')}</section>` : ''}
@@ -1395,7 +1397,7 @@ function cleanHijriRule(r) {
     const from = n(r.from, 1, 30);
     return { type: 'range', m: n(r.m, 1, 12), from, to: Math.max(from, n(r.to, 1, 30)) };
   }
-  return { type: 'month', m: n(r.m, 1, 12) };
+  return { type: 'month', m: n(r.m, 1, 12), ...(r.eve ? { eve: true } : {}) };
 }
 
 function mountHijriRuleEditor(el, f, api) {
@@ -1940,6 +1942,7 @@ const PROFILE_SUBS = {
   prayer: { title: 'Время намаза', body: () => prayerSection() },
   juma: { title: 'Джума', body: () => jumaSection() },
   fast: { title: 'Пост', body: () => fastSection() },
+  ramadan: { title: 'Рамадан', body: () => ramadanSection() },
   qada: { title: 'Каза', body: () => qadaSettingsSection() },
   hijri: { title: 'Хиджрийский календарь', body: () => hijriSection() },
   routine: { title: 'Режим дня', body: () => routineSection() },
@@ -2021,6 +2024,7 @@ function viewProfile() {
       ${navRow('juma', { label: 'Джума', value: st.juma.enabled ? 'Вкл' : 'Выкл', glyph: 'calendar', tint: 'var(--green)' })}
       ${navRow('qada', { label: 'Каза', value: d.total ? `Осталось ${d.total}` : 'Нет долгов', glyph: 'hourglass', tint: 'var(--orange)' })}
       ${navRow('fast', { label: 'Пост', value: fastValue(), glyph: 'sun', tint: 'var(--indigo)' })}
+      ${navRow('ramadan', { label: 'Рамадан', value: ramadanValue(), glyph: 'moon', tint: 'var(--indigo)' })}
       ${navRow('hijri', { label: 'Хиджрийский календарь', value: formatHijri(toHijri(today(), st)), glyph: 'moon', tint: 'var(--indigo)', below: true })}
     </div>
 
@@ -2498,6 +2502,92 @@ function qadaSettingsSection() {
     </div>`;
 }
 
+// ---------- Рамадан ----------
+
+const daysText = (n) => `${n} ${plural(n, DAY_FORMS)}`;
+
+const ramadanShort = (h) => (h.fast ? 'пост' : h.id === QURAN_ID ? 'чтение Корана' : 'таравих');
+
+function ramadanValue() {
+  const r = ramadanAt();
+  if (r.phase === 'during') return `День ${r.day} из ${r.len}`;
+  return r.phase === 'after' ? 'Итог' : r.daysTo === 1 ? 'Завтра' : `Через ${daysText(r.daysTo)}`;
+}
+
+/** Карточка на «Сегодня»: незадолго до Рамадана, весь месяц и несколько дней после. */
+function ramadanCard() {
+  const r = ramadanAt();
+  const on = programHabits().length > 0;
+  if (r.phase === 'before' ? r.daysTo > CARD_BEFORE : !on || (r.phase === 'after' && r.daysAfter > CARD_AFTER)) return '';
+  const left = leftToday();
+  const title = r.phase === 'during' ? `Рамадан · день ${r.day} из ${r.len}` : r.phase === 'after' ? 'Рамадан завершён' : `Рамадан ${r.daysTo === 1 ? 'завтра' : `через ${daysText(r.daysTo)}`}`;
+  const sub = r.phase === 'after' ? 'Посмотреть итог'
+    : left.length ? `Осталось: ${left.map(ramadanShort).join(', ')}`
+      : r.phase === 'during' ? 'На сегодня всё отмечено' : on ? 'Программа готова' : 'Собрать программу на месяц';
+  return `<a class="card ramadan-card" href="#profile/ramadan">
+      <span class="nav-ic" style="--c:var(--indigo)">${icon.moon(18)}</span>
+      <span class="row-main"><b>${esc(title)}</b><span class="muted">${esc(sub)}</span></span>
+      <span class="nav-chev">${icon.chevronR(16)}</span>
+    </a>`;
+}
+
+const FAST_DAY_TEXT = { done: 'пост отмечен', missed: 'не отмечен', today: 'сегодня', future: 'впереди', none: 'нет данных' };
+
+function ramadanSection() {
+  const st = getData().settings;
+  const s = ramadanStats();
+  const { r, fast, taraweeh, quran } = s;
+  const end = addDays(r.start, r.len - 1);
+  const head = r.phase === 'during' ? `День ${r.day} из ${r.len}` : r.phase === 'after' ? 'Итог месяца' : r.daysTo === 1 ? 'Начинается завтра' : `Через ${daysText(r.daysTo)}`;
+  const passed = r.phase === 'during' ? r.day : r.phase === 'after' ? r.len : 0;
+  const bar = (n, all, color) => `<div class="progress" style="--c:${color}"><div style="width:${Math.min(100, Math.round((n / Math.max(1, all)) * 100))}%"></div></div>`;
+  const block = (label, val, n, all, color, note = '') => `<div class="ramadan-row"><div class="milestone-row"><span>${label}</span><span><b>${fmtNum(n)}</b> из ${fmtNum(all)}${val}</span></div>${bar(n, all, color)}${note ? `<p class="hint">${note}</p>` : ''}</div>`;
+  const debt = fastDebt().total;
+  const quranNote = !quran ? '' : !quran.left ? 'Цель выполнена 🎉'
+    : r.phase === 'after' ? `До цели не хватило ${quran.left} стр.`
+      : quran.pace ? `Чтобы успеть, читай по ${quran.pace} стр. в день${r.phase === 'during' ? ` — осталось ${daysText(quran.daysLeft)}` : ''}.` : `Осталось ${quran.left} стр.`;
+  const grid = fast ? `<div class="ramadan-grid">${fast.days.map((x, i) => `<span class="rd is-${x}" role="img" aria-label="${i + 1} Рамадана: ${FAST_DAY_TEXT[x]}">${i + 1}</span>`).join('')}</div>` : '';
+  const stats = [
+    fast && block('Пост', ' дн.', fast.done, r.len, 'var(--indigo)', debt ? `Долг постов: ${debt}. Восполнить — в ${profileLink('fast', 'Профиль → Пост')}.` : '') + grid,
+    taraweeh && block('Таравих', '', taraweeh.done, taraweeh.total, 'var(--green)'),
+    quran && block('Чтение Корана', ' стр.', quran.read, quran.goal, 'var(--orange)', quranNote),
+  ].filter(Boolean).join('');
+  const left = leftToday();
+  const isOn = (id) => habitsActive().some((h) => h.id === id);
+  const plan = st.ramadan || {};
+  return `
+    <div class="card pad ramadan-head">
+      <div class="ramadan-day">${head}</div>
+      <p class="muted">${fmtDateShort(r.start)} — ${fmtDateShort(end)}, ${r.y} год хиджры</p>
+      ${passed ? bar(passed, r.len, 'var(--indigo)') : ''}
+      ${left.length ? `<p class="ramadan-left">Сегодня осталось: <b>${esc(left.map(ramadanShort).join(', '))}</b>. Отметь на ${'<a class="inline-link" href="#today">«Сегодня»</a>'} или в чате.</p>` : r.phase === 'during' && programHabits().length ? '<p class="ramadan-left">На сегодня всё отмечено 🎉</p>' : ''}
+    </div>
+    ${stats && r.phase !== 'before' ? `<div class="group-title">${r.phase === 'after' ? 'Что получилось' : 'Как идёт месяц'}</div><div class="card pad ramadan-stats">${stats}</div>` : ''}
+    <div class="group-title">Программа</div>
+    <div class="card list-group">${RAMADAN_TEMPLATES.map((t) => `<label class="row static switch-row"><span class="row-main"><span>${t.emoji} ${esc(t.name)}</span><span class="muted">${esc(t.hint)}</span></span><input type="checkbox" class="switch" data-ramadan="${t.id}" ${isOn(t.id) ? 'checked' : ''}></label>`).join('')}
+      ${isOn(QURAN_ID) ? `<label class="row static switch-row"><span>Цель за месяц</span><select class="field compact" data-ramadan-set="khatm">${[[0.5, 'полхатма'], [1, '1 хатм'], [2, '2 хатма'], [3, '3 хатма']].map(([v, l]) => `<option value="${v}" ${Number(plan.khatm) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="row static switch-row"><span class="row-main"><span>Страниц в мусхафе</span><span class="muted">по ${quranDaily(r.len, st)} стр. в день</span></span><input class="field compact" type="number" min="1" max="2000" inputmode="numeric" data-ramadan-set="pages" value="${Number(plan.pages) || 604}"></label>` : ''}
+    </div>
+    <p class="hint">Привычки появятся на «Сегодня» с началом месяца, таравих — вечером накануне. Если начало объявят на другой день, поставь сдвиг в ${profileLink('hijri', 'Профиль → Хиджрийский календарь')}.</p>`;
+}
+
+function mountRamadan() {
+  view.querySelectorAll('[data-ramadan]').forEach((inp) => (inp.onchange = () => toggleTemplate(RAMADAN_TEMPLATES, inp.dataset.ramadan, inp.checked, ramadanHabit)));
+  view.querySelectorAll('[data-ramadan-set]').forEach((inp) => (inp.onchange = () => {
+    const v = Number(inp.value);
+    if (!(v > 0)) return render();
+    setSetting(`ramadan.${inp.dataset.ramadanSet}`, inp.dataset.ramadanSet === 'pages' ? clamp(Math.round(v), 1, 2000) : v);
+    upsertHabit({ id: QURAN_ID, target: quranDaily(ramadanAt().len) });
+  }));
+}
+
+/** Включить или выключить привычку-шаблон. Выключенная уходит в архив: история и долг остаются. */
+function toggleTemplate(list, id, on, make) {
+  const h = habitsAll().find((x) => x.id === id);
+  if (on) upsertHabit(h ? { id, archived: false } : make(list.find((x) => x.id === id)));
+  else if (h) upsertHabit({ id, archived: true });
+}
+
 // ---------- Пост ----------
 
 function fastValue() {
@@ -2534,12 +2624,7 @@ function fastSection() {
 }
 
 function mountFast() {
-  view.querySelectorAll('[data-fast]').forEach((inp) => (inp.onchange = () => {
-    const t = FAST_TEMPLATES.find((x) => x.id === inp.dataset.fast);
-    const h = habitsAll().find((x) => x.id === t.id);
-    if (inp.checked) upsertHabit(h ? { id: t.id, archived: false } : fastHabit(t));
-    else if (h) upsertHabit({ id: t.id, archived: true }); // история и долг остаются
-  }));
+  view.querySelectorAll('[data-fast]').forEach((inp) => (inp.onchange = () => toggleTemplate(FAST_TEMPLATES, inp.dataset.fast, inp.checked, fastHabit)));
   const old = view.querySelector('[data-fast-old]');
   if (old) old.onchange = () => setSetting('fasts.old', Math.max(0, Math.round(Number(old.value)) || 0));
   const repay = view.querySelector('[data-fast-repay]');
@@ -2564,6 +2649,7 @@ function mountPrefs() {
   mountCalibration();
   mountHijri();
   mountFast();
+  mountRamadan();
   view.querySelectorAll('[data-seg=asr] button').forEach((b) => (b.onclick = () => setSetting('prayer.asr', b.dataset.value)));
   const calc = view.querySelector('#qada-calc');
   if (calc) calc.onclick = () => {

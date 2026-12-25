@@ -36,6 +36,7 @@ export function defaultSettings() {
     qada: { since: '', vitrSince: '', perDay: 2, old: { fajr: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0, vitr: 0 } },
     // посты: запас перед Фаджром (минуты), напоминания, старый долг и день, с которого считаются пропуски (после сброса)
     fasts: { margin: 10, eve: true, suhoor: true, iftar: true, old: 0, since: '' },
+    ramadan: { khatm: 1, pages: 604 }, // чтение Корана в Рамадан: сколько хатмов и страниц в мусхафе
     hijri: { offsets: [] }, // сдвиги месяцев по объявлению УМУ: [{ y, m, offset }]
     // запретное время для восполнения (минуты): после восхода, до Зухра (зенит), до Магриба (закат)
     forbidden: { sunrise: 15, zenith: 10, sunset: 15 },
@@ -77,6 +78,7 @@ function normalizeSettings(raw) {
     juma: { ...d.juma, ...(s.juma || {}) },
     qada: { ...d.qada, ...(s.qada || {}), old: { ...d.qada.old, ...(s.qada?.old || {}) } },
     fasts: { ...d.fasts, ...(s.fasts || {}) },
+    ramadan: { ...d.ramadan, ...(s.ramadan || {}) },
     hijri: { ...d.hijri, ...(s.hijri || {}), offsets: Array.isArray(s.hijri?.offsets) ? s.hijri.offsets : [] },
     forbidden: { ...d.forbidden, ...(s.forbidden || {}) },
     tartib: { ...d.tartib, ...(s.tartib || {}) },
