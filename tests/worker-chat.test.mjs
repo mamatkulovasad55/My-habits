@@ -1,7 +1,7 @@
 // Отметка из чата: кнопки под напоминанием, каза и Джума, «Позже», «Не сегодня», повторы запросов Telegram.
 import assert from 'node:assert/strict';
 import { setNow, tashkent, memoryKV, memoryDO, fakeNet, runCron } from './helpers.mjs';
-import { typicalData } from './fixtures.mjs';
+import { typicalData, activeDays } from './fixtures.mjs';
 
 const { default: worker, ChatStore } = await import('../worker/index.js');
 const { webhookSecret } = await import('../worker/telegram.js');
@@ -13,6 +13,7 @@ let press = 0;
 
 function reset(change = () => {}) {
   const data = typicalData();
+  data.logs.gone = activeDays();
   data.settings.checkin.enabled = false;
   data.habits = data.habits.filter((h) => h.id !== 'water');
   change(data);

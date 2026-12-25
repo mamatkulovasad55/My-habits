@@ -1,7 +1,7 @@
 // Cron Worker: расход записей KV, обработка ошибок KV и Telegram, предупреждение на 800 записях.
 import assert from 'node:assert/strict';
 import { setNow, tashkent, memoryKV, fakeNet, runCron } from './helpers.mjs';
-import { typicalData } from './fixtures.mjs';
+import { typicalData, activeDays } from './fixtures.mjs';
 
 const worker = (await import('../worker/index.js')).default;
 
@@ -11,7 +11,7 @@ function makeEnv() {
   return { KV, BOT_TOKEN: '1:T', DATA_TOKEN: 'gh', DATA_OWNER: 'me', APP_URL: 'https://me.github.io/My-habits/' };
 }
 const net = fakeNet();
-net.remote = JSON.stringify(typicalData());
+net.remote = JSON.stringify({ ...typicalData(), logs: { gone: activeDays() } });
 const reminders = () => net.tg.filter((c) => c.method === 'sendMessage');
 
 // 1. Обычные сутки: cron каждую минуту, ничего не отмечено (максимум напоминаний с повторами)

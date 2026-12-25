@@ -251,6 +251,30 @@ export function planPress(t, ctx) {
   return mark('', 'Отмечено');
 }
 
+// ---------- Мягкое возвращение ----------
+
+/** Предложение вернуться после паузы (offer из dueReminders): { text, reply_markup }. */
+export function offerView({ day, step, namaz }, appUrl) {
+  const x = step && resolve(step);
+  const list = summaryButton('Показать весь день', 'b', { day, hid: '-' });
+  const lines = ['<b>🌱 Начнём с малого</b>', 'Пропускать дни — нормально.'];
+  let first = null;
+  if (x) {
+    const { h, s } = x;
+    const unit = (n) => `${n} ${h.unit || ''}`.trim();
+    const what = s
+      ? h.type === 'count' ? unit(Math.max(1, Number(s.min) || 1)) : s.name
+      : h.type === 'count' ? unit(Number(h.step) || 1) : h.type === 'timer' ? `${h.target} мин` : '';
+    lines.push(`Сегодня хватит одного: ${escHtml(`${`${h.emoji || ''} ${h.name}`.trim()}${what ? ` · ${what}` : ''}`)}.`);
+    first = button('✅ Сделано', !s && h.type === 'count' ? 'p' : 'd', step);
+  } else lines.push('Отметь сегодня что-нибудь одно.');
+  lines.push('', `Остальные напоминания молчат до первой отметки.${namaz ? ' О намазе напоминаю как обычно.' : ''}`);
+  return { text: lines.join('\n'), reply_markup: keyboard([[first], [list]], appUrl) };
+}
+
+/** Строка к ответу на первую отметку после паузы. */
+export const WELCOME_BACK = '🌱 С возвращением! Напоминания снова включены.';
+
 // ---------- Вечерний итог ----------
 // Одно сообщение-список: ⬜ — не отмечено, ✅ — отмечено здесь (повторное нажатие снимает отметку).
 // callback_data — как у напоминаний, но с приставкой `e:`. Кроме действий planPress:

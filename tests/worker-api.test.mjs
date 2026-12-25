@@ -44,7 +44,7 @@ console.log('✓ auth: signature, expiry, one-time owner claim, strangers blocke
 // existing remote data from the old app; empty Mini App must pull it, not overwrite
 const S = { ...defaultSettings(), tz: 'Asia/Tashkent', wakeWd: '06:30', updatedAt: 50, quiet: { enabled: false } , checkin: { enabled: false, time: '21:30' } };
 const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tashkent', hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date()).map(x => [x.type, x.value]));
-remote = JSON.stringify({ settings: S, habits: [{ id: 'g', name: 'Зарядка', emoji: '💪', type: 'check', createdAt: 1, updatedAt: 5, schedule: { kind: 'daily' }, reminders: [{ mode: 'fixed', at: `${p.hour}:${p.minute}` }] }], logs: {} });
+remote = JSON.stringify({ settings: S, habits: [{ id: 'g', name: 'Зарядка', emoji: '💪', type: 'check', createdAt: Date.now(), updatedAt: 5, schedule: { kind: 'daily' }, reminders: [{ mode: 'fixed', at: `${p.hour}:${p.minute}` }] }], logs: {} });
 [s, j] = await call('/api/sync', { data: { habits: [], logs: {}, settings: defaultSettings() } }, initData(me));
 assert.equal(s, 200); assert.equal(j.data.habits.length, 1); assert.equal(j.data.settings.wakeWd, '06:30', 'remote settings kept');
 assert.equal(puts, 0, 'nothing to write');

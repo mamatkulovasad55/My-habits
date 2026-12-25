@@ -1,7 +1,7 @@
 // Код раздела «Воздержание»: сервер хранит только хеш, лимит попыток на сервере, сброс через бота.
 import assert from 'node:assert/strict';
 import { setNow, memoryKV, fakeNet, runCron, tashkent, memoryDO } from './helpers.mjs';
-import { typicalData } from './fixtures.mjs';
+import { typicalData, activeDays } from './fixtures.mjs';
 import { LOCK_KEY, afterFail, retryIn, LockStore, makeRecord } from '../worker/lock.js';
 
 const worker = (await import('../worker/index.js')).default;
@@ -142,6 +142,7 @@ console.log('✓ выключение защиты: код удалён с се�
 // 6. Нейтральный чек-ин и автобэкап
 async function cronAt(d, privacy) {
   const x = typicalData();
+  x.logs.gone = activeDays();
   x.settings.privacy = { enabled: privacy, relock: 'now' };
   x.settings.checkin = { enabled: true, time: '21:30' };
   net.remote = JSON.stringify(x);

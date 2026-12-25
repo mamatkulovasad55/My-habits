@@ -3,11 +3,11 @@
 //  • /tg     — вебхук бота: /start и кнопки под напоминаниями (отметить, отложить, не сегодня).
 //  • cron    — раз в минуту проверяет расписание и присылает напоминания сообщением от бота.
 import { replaceData, merge } from '../js/store.js';
-import { dueReminders } from '../js/schedule.js';
+import { dueReminders, silentDays, LULL_DAYS } from '../js/schedule.js';
 import { stableStringify, dkey, addDays, pad, plural } from '../js/util.js';
 import { cityTz } from '../js/prayer.js';
 export { LockStore } from './lock.js';
-import { parsePress, planPress, parseSummaryPress, planSummaryPress, summaryView, withEvents, reminderKeyboard, snoozeMessage } from './chat.js';
+import { parsePress, planPress, parseSummaryPress, planSummaryPress, summaryView, withEvents, reminderKeyboard, snoozeMessage, offerView, WELCOME_BACK } from './chat.js';
 export { ChatStore } from './chat.js';
 import { verifyInitData, webhookSecret, tg, tgDocument, escHtml, openButton } from './telegram.js';
 
@@ -268,6 +268,8 @@ async function pressCallback(env, cq, press, summary = false) {
     const { date, min } = localNow(useData(remote.data));
     const now = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, min);
     plan = (summary ? planSummaryPress : planPress)(press, { now, ts: Date.now(), messageId, pressId: cq.id, appUrl: env.APP_URL });
+    const marked = plan.events.some((e) => e.ev.d > 0) || (press.action === 'c' && Boolean(plan.abstain));
+    const back = marked && silentDays(date, now.getTime() - Date.now()) >= LULL_DAYS;
     let data = remote.data;
     if (plan.events.length || plan.abstain) {
       data = withEvents(data, plan.events);
@@ -278,6 +280,7 @@ async function pressCallback(env, cq, press, summary = false) {
       useData(data);
       plan.view = summaryView(press.day, { now, messageId, appUrl: env.APP_URL, skipped: skips.filter((x) => x.day === press.day).map((x) => x.hid) });
     }
+    if (back && plan.view) plan.view = { ...plan.view, text: `${plan.view.text}\n\n${WELCOME_BACK}` };
     for (const op of ['snooze', 'skip', 'unskip']) if (plan[op]) await chatOp(env, op, { item: plan[op] });
   } catch (e) {
     console.error('press failed', e?.message);
@@ -521,13 +524,15 @@ async function tickUser(env, user) {
   const skipped = (day) => chat.skips.filter((x) => x.day === day).map((x) => x.hid);
   useData(remote.data);
   // окно в 3 минуты на случай задержки cron; повторы отсекаются по ключам
-  const due = dueReminders(date, min - 3, min, { skipped: skipped(days[0]) });
-  // вчерашний день: хвост через полночь и этапы, чьё время длится до утра (утренний повтор про Ишу)
-  if (min < 720) due.push(...dueReminders(addDays(date, -1), 1440 + min - 3, 1440 + min, { skipped: skipped(days[1]) }));
   const now = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, min);
+  const tzShift = now.getTime() - Date.now();
+  const due = dueReminders(date, min - 3, min, { skipped: skipped(days[0]), tzShift });
+  // вчерашний день: хвост через полночь и этапы, чьё время длится до утра (утренний повтор про Ишу)
+  if (min < 720) due.push(...dueReminders(addDays(date, -1), 1440 + min - 3, 1440 + min, { skipped: skipped(days[1]), tzShift }));
   for (const r of due) {
     if (r.mark) r.keyboard = reminderKeyboard(r.mark, env.APP_URL);
     else if (r.summary) r.view = summaryView(r.summary, { now, appUrl: env.APP_URL, skipped: skipped(r.summary) });
+    else if (r.offer) r.view = offerView(r.offer, env.APP_URL);
   }
   const later = chat.due.map((item) => ({ item, msg: snoozeMessage(item, now, env.APP_URL) })).filter((x) => x.msg);
   for (const { item, msg } of later) {

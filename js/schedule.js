@@ -1,6 +1,6 @@
 // Расписание этапов и напоминаний. Чистая логика: используется и в приложении, и в Cloudflare Worker.
 import { prayerTimes, tzOffsetHours, PRAYER_NAME, fmtMin } from './prayer.js';
-import { getData, habitsActive, abstainAll, getEvents, QADA_LOG } from './store.js';
+import { getData, habitsActive, abstainAll, getEvents, findHabit, QADA_LOG } from './store.js';
 import { isScheduled, isDone, valueOf, hasStages, stageDone, firstDay, stageActive } from './logic.js';
 import { dkey, plural, addDays, today, parseKey, startOfDay } from './util.js';
 
@@ -129,14 +129,92 @@ function inQuiet(min, settings) {
   return a <= b ? m >= a && m < b : m >= a || m < b;
 }
 
+// ---------- Мягкое возвращение ----------
+// После двух дней тишины бот не засыпает чат: молчит всё, кроме намаза, и приходит одно маленькое предложение.
+
+/** Сколько дней без отметок считается паузой. */
+export const LULL_DAYS = 2;
+/** Дальше паузу не считаем: предложения больше не приходят, пока человек не вернётся сам. */
+const LULL_MAX = 120;
+const OFFER_AT = 18 * 60;
+
+/**
+ * Сколько прошедших дней подряд до date не было ни одной отметки. Дни, в которые ничего не запланировано, не считаются.
+ * tzShift — «наивное» местное время минус настоящее (мс): отметка за прошлый день тоже считается активностью в день нажатия.
+ */
+export function silentDays(date, tzShift = 0) {
+  const data = getData();
+  const habits = habitsActive();
+  const detox = abstainAll();
+  const key = dkey(date);
+  const max = dkey(addDays(date, 1)); // отметки «из будущего» (спешили часы устройства) не считаем
+  let last = '';
+  const seen = (k) => {
+    if (k > last && k <= max) last = k;
+  };
+  let lastTs = Math.max(0, data.resetAt || 0, data.restoredAt || 0);
+  for (const x of [...habits, ...detox]) lastTs = Math.max(lastTs, x.createdAt || 0); // новая привычка — тоже активность
+  for (const days of Object.values(data.logs)) {
+    for (const [day, e] of Object.entries(days)) {
+      seen(day);
+      lastTs = Math.max(lastTs, e?.t || 0);
+    }
+  }
+  for (const a of detox) (a.cleanDays || []).forEach(seen);
+  if (lastTs) seen(dkey(new Date(lastTs + tzShift)));
+  if (!last || last >= key) return 0;
+  let n = 0;
+  for (let i = 1; i <= LULL_MAX; i++) {
+    const d = addDays(date, -i);
+    if (dkey(d) <= last) break;
+    if (detox.length || habits.some((h) => isScheduled(h, d))) n++;
+  }
+  return n;
+}
+
+/** Маленький шаг для возвращения: привычка, которую в последний месяц отмечали чаще других. null — предложить нечего. */
+function smallStep(date, nowMin, ctx, skipped) {
+  const key = dkey(date);
+  const from = dkey(addDays(date, -45));
+  const often = (h) => Object.keys(getData().logs[h.id] || {}).filter((d) => d >= from).length;
+  const list = habitsActive().filter((h) => !isNamazHabit(h) && isScheduled(h, date) && !isDone(h, key) && !skipped.includes(h.id));
+  const h = list.sort((a, b) => often(b) - often(a))[0];
+  if (!h) return null;
+  const s = hasStages(h) ? currentStage(h, date, nowMin, ctx) : null;
+  return { day: key, hid: h.id, sid: s?.id || '', both: false };
+}
+
+const offerAt = (settings) => (inQuiet(OFFER_AT, settings) ? parseHM(settings.quiet.to) : OFFER_AT);
+
+/** Одно предложение за день: на третий день, через четыре дня и дальше раз в неделю. */
+function returnOffer(date, inWindow, silent, ctx, skipped) {
+  const { settings } = getData();
+  const at = offerAt(settings);
+  if (!inWindow(at) || silent >= LULL_MAX || !(silent === LULL_DAYS || silent % 7 === 6)) return null;
+  const step = smallStep(date, at, ctx, skipped);
+  const habits = habitsActive();
+  const rest = abstainAll().length || habits.some((h) => isScheduled(h, date) && !isNamazHabit(h));
+  // только намаз: его напоминания и так приходят, предлагаем итог дня, если вечерний был включён
+  if (!step && !rest && !settings.checkin?.enabled) return null;
+  return {
+    key: `${dkey(date)}:return`,
+    title: '🌱 Начнём с малого',
+    body: 'Открой трекер и отметь что-нибудь одно.',
+    url: './#today',
+    offer: { day: dkey(date), step, namaz: habits.some(isNamazHabit) },
+  };
+}
+
 /**
  * Какие напоминания должны сработать в окне минут (fromMin, toMin] дня date.
  * Возвращает [{ key, title, body, url, mark }]; key уникален для дня — для защиты от повторов.
  * mark — что отмечают кнопки под сообщением: { day, hid, sid, both } (both — Иша вместе с Витром).
  * summary — день, для которого бот вместо title/body присылает итог дня с кнопками.
+ * offer — предложение вернуться после паузы: { day, step: { hid, sid… } | null, namaz }.
  * skipped — id привычек, для которых в этот день нажали «Не сегодня».
+ * tzShift — см. silentDays.
  */
-export function dueReminders(date, fromMin, toMin, { skipped = [] } = {}) {
+export function dueReminders(date, fromMin, toMin, { skipped = [], tzShift = 0 } = {}) {
   const data = getData();
   const settings = data.settings;
   const ctx = dayContext(date, settings);
@@ -221,7 +299,13 @@ export function dueReminders(date, fromMin, toMin, { skipped = [] } = {}) {
       out.push({ key: `${key}:checkin`, title: '🌙 Вечерний чек-ин', body: parts.join('; ').replace(/^./, (c) => c.toUpperCase()), url: './#checkin', summary: key });
     }
   }
-  return out;
+
+  // пауза считается по всем отметкам, поэтому — только когда есть что слать
+  if (!out.length && !inWindow(offerAt(settings))) return out;
+  const silent = silentDays(date, tzShift);
+  if (silent < LULL_DAYS) return out;
+  const offer = returnOffer(date, inWindow, silent, ctx, skipped);
+  return [...out.filter((x) => x.mark && isNamazHabit(findHabit(x.mark.hid))), ...(offer ? [offer] : [])];
 }
 
 
