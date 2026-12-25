@@ -1574,3 +1574,20 @@ body:has(.storage-warn) .view { padding-bottom: calc(var(--tabbar-h) + var(--saf
 .qibla-place .pill::after { content: ''; position: absolute; inset: calc(-1 * var(--ios-space-s)) 0; }
 .qibla-place .link-btn { display: inline; padding: 0; min-height: 0; }
 .qibla-note { margin-top: 0; text-align: center; }
+
+/* ---------- Рамадан ---------- */
+.ramadan-card { display: flex; align-items: center; gap: var(--ios-space-m); margin-top: var(--ios-space-m); padding: var(--ios-space-m) var(--ios-space-l); color: inherit; text-decoration: none; }
+.ramadan-card .muted { display: block; }
+.ramadan-day { font-size: var(--ios-title-2); line-height: var(--ios-title-2-lh); letter-spacing: var(--ios-title-2-ls); font-weight: 700; }
+.ramadan-head .muted { font-size: var(--ios-subheadline); line-height: var(--ios-subheadline-lh); letter-spacing: var(--ios-subheadline-ls); }
+.ramadan-head .progress { margin-top: var(--ios-space-m); }
+.ramadan-head p { margin: var(--ios-space-xs) 0 0; }
+.ramadan-row .hint { margin: var(--ios-space-s) 0 0; padding: 0; }
+.ramadan-head .ramadan-left { margin-top: var(--ios-space-m); font-size: var(--ios-subheadline); line-height: var(--ios-subheadline-lh); letter-spacing: var(--ios-subheadline-ls); }
+.ramadan-row + .ramadan-row, .ramadan-grid + .ramadan-row, .ramadan-grid { margin-top: var(--ios-space-l); }
+.ramadan-row b { color: var(--label); }
+.ramadan-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px; }
+.rd { display: grid; place-items: center; aspect-ratio: 1; border-radius: 50%; font-size: var(--ios-caption-1); font-weight: 600; background: var(--fill); color: var(--label-2); }
+.rd.is-done { background: var(--indigo); color: #fff; }
+.rd.is-missed { background: color-mix(in srgb, var(--orange) 16%, transparent); color: var(--orange); }
+.rd.is-today { background: transparent; box-shadow: inset 0 0 0 2px var(--indigo); color: var(--label); }

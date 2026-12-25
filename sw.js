@@ -1,5 +1,5 @@
 // Service worker: офлайн-кэш оболочки приложения.
-const VERSION = 'v45';
+const VERSION = 'v46';
 const CACHE = `my-habits-${VERSION}`;
 const ASSETS = [
   './',
@@ -25,6 +25,7 @@ const ASSETS = [
   './js/calibrate.js',
   './js/hijri.js',
   './js/fast.js',
+  './js/ramadan.js',
   './js/dhikr.js',
   './js/backup.js',
   './js/qibla.js',
